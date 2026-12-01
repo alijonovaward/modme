@@ -155,7 +155,9 @@ export function AttendanceCombinedTable({
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
-            {visibleRows.map((row) => {
+            {(() => {
+              let studentNumber = 0;
+              return visibleRows.map((row) => {
               if (row.kind === "header") {
                 return (
                   <tr key={`header-${row.status}`}>
@@ -176,6 +178,7 @@ export function AttendanceCombinedTable({
               // superadmin get a read-only grid (see mark_attendance/update_attendance
               // on the backend, which now reject anyone else).
               const canEditAttendance = !renderActions;
+              studentNumber += 1;
 
               return (
                 <tr key={s.student_id}>
@@ -184,6 +187,7 @@ export function AttendanceCombinedTable({
                     title={s.student_name}
                     className={`sticky left-0 z-10 w-[145px] min-w-[145px] truncate px-2.5 py-2.5 text-[11px] font-medium text-slate-800 shadow-[4px_0_8px_-2px_rgba(0,0,0,0.06)] sm:w-[180px] sm:min-w-[180px] sm:px-3 sm:text-xs sm:shadow-none dark:text-slate-200 dark:shadow-[4px_0_8px_-2px_rgba(0,0,0,0.4)] ${tint.sticky} cursor-pointer underline-offset-2 hover:underline`}
                   >
+                    <span className="mr-1 text-slate-400 dark:text-slate-500">{studentNumber}.</span>
                     {s.student_name}
                   </td>
                   {lessons.map((l) => {
@@ -229,7 +233,8 @@ export function AttendanceCombinedTable({
                   })}
                 </tr>
               );
-            })}
+              });
+            })()}
           </tbody>
         </table>
       </div>
