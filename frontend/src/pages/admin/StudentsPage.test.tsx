@@ -37,6 +37,7 @@ function makeStudent(overrides: Partial<User> = {}): User {
     balance: 10000,
     is_active: true,
     deleted_at: null,
+    description: null,
     created_at: "2026-01-01T00:00:00",
     telegram_linked: false,
     ...overrides,

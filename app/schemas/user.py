@@ -47,6 +47,7 @@ class UserOut(BaseModel):
     is_active: bool
     deleted_at: Optional[datetime] = None
     created_at: datetime
+    description: Optional[str] = None
     telegram_chat_id: Optional[str] = Field(default=None, exclude=True)
 
     @computed_field
@@ -67,12 +68,14 @@ class SelfPasswordUpdate(BaseModel):
 class StudentUpdate(BaseModel):
     full_name: str
     phone: Phone
+    description: Optional[str] = None
 
 
 class StaffUpdate(BaseModel):
     full_name: str
     phone: Phone
     teacher_percentage: Optional[float] = None
+    description: Optional[str] = None
 
 
 class ActiveStatusUpdate(BaseModel):

@@ -28,6 +28,7 @@ import {
   Pagination,
   SuccessMessage,
   Table,
+  Textarea,
   usePagination,
 } from "../../components/ui";
 import type {
@@ -82,6 +83,7 @@ export function StudentDetailPage() {
   const [newPassword, setNewPassword] = useState("");
   const [editFullName, setEditFullName] = useState("");
   const [editPhone, setEditPhone] = useState("");
+  const [editDescription, setEditDescription] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isToggleActiveConfirmOpen, setIsToggleActiveConfirmOpen] = useState(false);
@@ -95,6 +97,7 @@ export function StudentDetailPage() {
       setStudent(found);
       setEditFullName(found.full_name);
       setEditPhone(found.phone);
+      setEditDescription(found.description ?? "");
       setAttendance(await getStudentAttendanceHistory(id));
       setGroups(await getStudentGroups(id));
       setPendingCharges(await getStudentPendingCharges(id));
@@ -171,7 +174,11 @@ export function StudentDetailPage() {
     setSuccess(null);
     setIsSubmitting(true);
     try {
-      await updateStudent(id, { full_name: editFullName, phone: editPhone });
+      await updateStudent(id, {
+        full_name: editFullName,
+        phone: editPhone,
+        description: editDescription.trim() || null,
+      });
       if (newPassword.trim()) {
         await updateUserPassword(id, newPassword.trim());
       }
@@ -283,6 +290,11 @@ export function StudentDetailPage() {
             </Badge>
           </div>
           <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">{student.phone}</p>
+          {student.description && (
+            <p className="mt-1 whitespace-pre-wrap text-sm italic text-slate-500 dark:text-slate-400">
+              {student.description}
+            </p>
+          )}
           <div className="mt-1.5 flex items-center gap-2.5 text-base text-slate-600 dark:text-slate-400">
             <span>
               Balans:{" "}
@@ -607,6 +619,15 @@ export function StudentDetailPage() {
             <div>
               <Label>Telefon</Label>
               <Input value={editPhone} onChange={(e) => setEditPhone(e.target.value)} required />
+            </div>
+            <div>
+              <Label>Izoh / Eslatma (ixtiyoriy)</Label>
+              <Textarea
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+                rows={3}
+                placeholder="Masalan: Palonchi maktabidan kelgan"
+              />
             </div>
             <div>
               <Label>Yangi parol (ixtiyoriy)</Label>

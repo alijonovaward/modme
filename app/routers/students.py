@@ -214,6 +214,7 @@ def update_student(
     old_full_name, old_phone = student.full_name, student.phone
     student.full_name = payload.full_name
     student.phone = payload.phone
+    student.description = payload.description
     if old_full_name != payload.full_name or old_phone != payload.phone:
         log_action(
             db,

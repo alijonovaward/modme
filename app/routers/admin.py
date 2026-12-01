@@ -205,6 +205,7 @@ def update_staff_user(
     old_full_name, old_phone = user.full_name, user.phone
     user.full_name = payload.full_name
     user.phone = payload.phone
+    user.description = payload.description
     if old_full_name != payload.full_name or old_phone != payload.phone:
         log_action(
             db,

@@ -36,6 +36,7 @@ REQUIRED_COLUMNS = {
         "deleted_by_id": "INTEGER",
         "failed_login_attempts": "INTEGER",
         "locked_until": "TIMESTAMP",
+        "description": "TEXT",
     },
     "lessons": {
         "start_time": "TIME",

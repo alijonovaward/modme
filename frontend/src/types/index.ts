@@ -17,6 +17,7 @@ export interface User {
   is_active: boolean;
   deleted_at: string | null;
   created_at: string;
+  description: string | null;
   telegram_linked: boolean;
 }
 

@@ -107,7 +107,12 @@ export async function changeOwnPassword(currentPassword: string, newPassword: st
 
 export async function updateStaffUser(
   userId: number,
-  payload: { full_name: string; phone: string; teacher_percentage?: number | null },
+  payload: {
+    full_name: string;
+    phone: string;
+    teacher_percentage?: number | null;
+    description?: string | null;
+  },
 ): Promise<User> {
   const { data } = await apiClient.put<User>(`/api/v1/admin/users/${userId}`, payload);
   return data;
@@ -168,7 +173,7 @@ export async function createStudent(payload: {
 
 export async function updateStudent(
   studentId: number,
-  payload: { full_name: string; phone: string },
+  payload: { full_name: string; phone: string; description?: string | null },
 ): Promise<User> {
   const { data } = await apiClient.put<User>(`/api/v1/students/${studentId}`, payload);
   return data;

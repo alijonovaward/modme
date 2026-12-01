@@ -31,6 +31,7 @@ import {
   StatTile,
   SuccessMessage,
   Table,
+  Textarea,
   usePagination,
 } from "../../components/ui";
 import type { GroupListItem, Subject, TeacherStats, TeacherTransaction, User } from "../../types";
@@ -86,6 +87,7 @@ export function StaffDetailPage() {
   const [editFullName, setEditFullName] = useState("");
   const [editPhone, setEditPhone] = useState("");
   const [editPercentage, setEditPercentage] = useState("");
+  const [editDescription, setEditDescription] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isToggleActiveConfirmOpen, setIsToggleActiveConfirmOpen] = useState(false);
@@ -103,6 +105,7 @@ export function StaffDetailPage() {
       setEditFullName(found.full_name);
       setEditPhone(found.phone);
       setEditPercentage(found.teacher_percentage != null ? String(found.teacher_percentage) : "");
+      setEditDescription(found.description ?? "");
       const isTeacherTarget = found?.role === "teacher";
       const canViewAdminFinance = found?.role === "admin" && viewer?.role === "superadmin";
       if (isTeacherTarget || canViewAdminFinance) {
@@ -179,6 +182,7 @@ export function StaffDetailPage() {
         full_name: editFullName,
         phone: editPhone,
         teacher_percentage: staffMember.role === "teacher" ? Number(editPercentage) : undefined,
+        description: editDescription.trim() || null,
       });
       if (newPassword.trim()) {
         await updateUserPassword(id, newPassword.trim());
@@ -354,6 +358,11 @@ export function StaffDetailPage() {
               <span className="ml-2">· Foiz: {staffMember.teacher_percentage}%</span>
             )}
           </p>
+          {staffMember.description && (
+            <p className="mt-1 whitespace-pre-wrap text-sm italic text-slate-500 dark:text-slate-400">
+              {staffMember.description}
+            </p>
+          )}
           <div className="mt-1.5 flex items-center gap-2.5 text-base text-slate-600 dark:text-slate-400">
             <span>
               Balans:{" "}
@@ -673,6 +682,15 @@ export function StaffDetailPage() {
                 />
               </div>
             )}
+            <div>
+              <Label>Izoh / Eslatma (ixtiyoriy)</Label>
+              <Textarea
+                value={editDescription}
+                onChange={(e) => setEditDescription(e.target.value)}
+                rows={3}
+                placeholder="Masalan: Palonchi maktabidan kelgan"
+              />
+            </div>
             <div>
               <Label>Yangi parol (ixtiyoriy)</Label>
               <Input
