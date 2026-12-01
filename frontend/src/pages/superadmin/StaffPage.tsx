@@ -205,7 +205,14 @@ export function StaffPage() {
                   onClick={() => navigate(`/superadmin/staff/${s.id}`)}
                   className="cursor-pointer transition-colors hover:bg-indigo-50/60 active:scale-[0.99] dark:hover:bg-indigo-950/40"
                 >
-                  <td className="px-3.5 py-2.5 font-medium text-slate-800 dark:text-slate-200">{s.full_name}</td>
+                  <td className="px-3.5 py-2.5 font-medium text-slate-800 dark:text-slate-200">
+                    {s.full_name}
+                    {s.description && (
+                      <p className="truncate text-xs font-normal italic text-slate-400 dark:text-slate-500">
+                        {s.description}
+                      </p>
+                    )}
+                  </td>
                   <td className="px-3.5 py-2.5 text-slate-600 dark:text-slate-400">{s.phone}</td>
                   <td className="px-3.5 py-2.5">
                     <Badge color={s.role === "superadmin" ? "amber" : "slate"}>
@@ -242,6 +249,11 @@ export function StaffPage() {
                     {s.full_name}
                   </p>
                   <p className="truncate text-xs text-slate-500 dark:text-slate-400">{s.phone}</p>
+                  {s.description && (
+                    <p className="truncate text-xs italic text-slate-400 dark:text-slate-500">
+                      {s.description}
+                    </p>
+                  )}
                 </div>
                 <div className="flex shrink-0 flex-col items-end gap-0.5">
                   <div className="flex items-center gap-1">
