@@ -59,6 +59,11 @@ class PasswordUpdate(BaseModel):
     new_password: Password
 
 
+class SelfPasswordUpdate(BaseModel):
+    current_password: str
+    new_password: Password
+
+
 class StudentUpdate(BaseModel):
     full_name: str
     phone: Phone

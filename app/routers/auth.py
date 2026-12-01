@@ -4,11 +4,12 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
+from app.core.audit import log_action
 from app.core.deps import get_current_user
-from app.core.security import create_access_token, verify_password
+from app.core.security import create_access_token, hash_password, verify_password
 from app.db.session import get_db
-from app.models.user import User
-from app.schemas.user import Token, UserOut
+from app.models.user import User, UserRole
+from app.schemas.user import SelfPasswordUpdate, Token, UserOut
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
@@ -59,4 +60,21 @@ def login(form_data: OAuth2PasswordRequestForm = Depends(), db: Session = Depend
 
 @router.get("/me", response_model=UserOut)
 def get_me(current_user: User = Depends(get_current_user)):
+    return current_user
+
+
+@router.put("/change-password", response_model=UserOut)
+def change_own_password(
+    payload: SelfPasswordUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if not verify_password(payload.current_password, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="Joriy parol noto'g'ri")
+
+    current_user.hashed_password = hash_password(payload.new_password)
+    target_type = "student" if current_user.role == UserRole.student else "staff"
+    log_action(db, current_user.id, "user.password_changed", target_type, current_user.id)
+    db.commit()
+    db.refresh(current_user)
     return current_user

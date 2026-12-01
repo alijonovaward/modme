@@ -97,6 +97,14 @@ export async function updateUserPassword(userId: number, newPassword: string): P
   return data;
 }
 
+export async function changeOwnPassword(currentPassword: string, newPassword: string): Promise<User> {
+  const { data } = await apiClient.put<User>("/api/v1/auth/change-password", {
+    current_password: currentPassword,
+    new_password: newPassword,
+  });
+  return data;
+}
+
 export async function updateStaffUser(
   userId: number,
   payload: { full_name: string; phone: string; teacher_percentage?: number | null },

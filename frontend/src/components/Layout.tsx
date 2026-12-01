@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { useTheme } from "../theme/ThemeContext";
+import { changeOwnPassword } from "../api/endpoints";
 import { InstallPWA } from "./InstallPWA";
 import { BottomNav } from "./BottomNav";
+import { Button, ErrorMessage, extractErrorMessage, Input, Label, Modal, SuccessMessage } from "./ui";
 
 interface NavItem {
   to: string;
@@ -52,6 +54,14 @@ export function Layout({ children }: { children: ReactNode }) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
+  const [isPasswordModalOpen, setIsPasswordModalOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
+  const [isSubmittingPassword, setIsSubmittingPassword] = useState(false);
+
   useEffect(() => {
     function handleClickOutside(e: MouseEvent) {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
@@ -61,6 +71,38 @@ export function Layout({ children }: { children: ReactNode }) {
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  const openPasswordModal = () => {
+    setCurrentPassword("");
+    setNewPassword("");
+    setConfirmPassword("");
+    setPasswordError(null);
+    setPasswordSuccess(null);
+    setIsPasswordModalOpen(true);
+    setIsMenuOpen(false);
+  };
+
+  const handleChangePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    if (newPassword !== confirmPassword) {
+      setPasswordError("Yangi parollar mos kelmadi");
+      return;
+    }
+    setPasswordError(null);
+    setPasswordSuccess(null);
+    setIsSubmittingPassword(true);
+    try {
+      await changeOwnPassword(currentPassword, newPassword);
+      setPasswordSuccess("Parol muvaffaqiyatli o'zgartirildi");
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+    } catch (err) {
+      setPasswordError(extractErrorMessage(err));
+    } finally {
+      setIsSubmittingPassword(false);
+    }
+  };
 
   if (!user) return null;
 
@@ -114,6 +156,15 @@ export function Layout({ children }: { children: ReactNode }) {
                     {theme === "dark" ? "Kun rejimi" : "Tun rejimi"}
                   </button>
                   <button
+                    onClick={openPasswordModal}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"
+                  >
+                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} className="h-4 w-4 shrink-0">
+                      <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 5.25a3 3 0 0 1 3 3v.75h.75a3 3 0 0 1 3 3v6.75a3 3 0 0 1-3 3h-10.5a3 3 0 0 1-3-3v-6.75a3 3 0 0 1 3-3h.75v-.75a3 3 0 0 1 3-3h3Zm0 1.5h-3a1.5 1.5 0 0 0-1.5 1.5v.75h6v-.75a1.5 1.5 0 0 0-1.5-1.5Z" />
+                    </svg>
+                    Parolni o'zgartirish
+                  </button>
+                  <button
                     onClick={logout}
                     className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-medium text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
                   >
@@ -154,6 +205,45 @@ export function Layout({ children }: { children: ReactNode }) {
       <main className="mx-auto max-w-6xl px-2 py-3 pb-24 sm:px-6 sm:py-8 sm:pb-8">{children}</main>
       <InstallPWA />
       <BottomNav />
+
+      {isPasswordModalOpen && (
+        <Modal title="Parolni o'zgartirish" onClose={() => setIsPasswordModalOpen(false)}>
+          <form onSubmit={handleChangePassword} className="space-y-4">
+            <div>
+              <Label>Joriy parol</Label>
+              <Input
+                type="password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                required
+              />
+            </div>
+            <div>
+              <Label>Yangi parol</Label>
+              <Input
+                type="password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+              />
+            </div>
+            <div>
+              <Label>Yangi parolni takrorlang</Label>
+              <Input
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+              />
+            </div>
+            <ErrorMessage message={passwordError} />
+            <SuccessMessage message={passwordSuccess} />
+            <Button type="submit" className="w-full" disabled={isSubmittingPassword}>
+              {isSubmittingPassword ? "Saqlanmoqda..." : "Saqlash"}
+            </Button>
+          </form>
+        </Modal>
+      )}
     </div>
   );
 }
