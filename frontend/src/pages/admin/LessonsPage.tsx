@@ -373,8 +373,7 @@ export function LessonsPage() {
           </p>
         )}
 
-        <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <StatTile label="Jami darslar" value={String(total)} color="indigo" />
+        <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
           <StatTile label="O'tilgan" value={String(summary.completed)} color="green" />
           <StatTile label="Rejalashtirilgan" value={String(summary.planned)} color="amber" />
         </div>
