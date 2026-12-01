@@ -50,7 +50,7 @@ const MONTH_NAMES_UZ = [
   "Noyabr",
   "Dekabr",
 ];
-const HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+const HOURS = [6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
 
 interface Filters {
   dateFrom: string;
