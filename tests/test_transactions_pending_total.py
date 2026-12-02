@@ -192,4 +192,79 @@ def test_total_collected_nets_to_zero_after_attendance_reversal(
         "/api/v1/transactions", headers=admin_headers, params={"student_id": student["id"]}
     )
     assert resp.status_code == 200, resp.text
-    assert resp.json()["total_collected"] == 0.0
+    body = resp.json()
+    assert body["total_collected"] == 0.0
+    # The refund the reversal posts is a deposit-type Transaction, but it's not
+    # genuine new money coming in (just the system undoing its own earlier
+    # charge) - only the original 20000 top-up (from _setup_lesson) must count
+    # as "total deposited", not that + the 20000 refund on top of it.
+    assert body["total_deposits"] == 20000.0
+
+
+def test_total_pending_does_not_double_count_after_a_recharge(
+    client, superadmin_headers, admin_headers, db_session
+):
+    # Charged -> reversed -> recharged: this pair now has two deduction
+    # Transactions and two PendingCharge rows sharing the same (lesson_id,
+    # student_id), which must not make the still-open one's remaining amount
+    # get summed in twice.
+    teacher, group, student, lesson, teacher_headers = _setup_lesson(
+        client, superadmin_headers, admin_headers,
+        teacher_phone="+998900700015", student_phone="+998900700016", lesson_price=33000, deposit=0,
+    )
+
+    client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present"}]},
+    )
+    client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "excused"},
+    )
+    client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "unexcused"},
+    )
+
+    resp = client.get(
+        "/api/v1/transactions", headers=admin_headers, params={"student_id": student["id"]}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["total_pending"] == 33000.0
+
+
+def test_total_pending_does_not_double_count_across_three_episodes(
+    client, superadmin_headers, admin_headers, db_session
+):
+    # Same as above but one episode further: charged -> reversed -> recharged
+    # -> reversed -> recharged again. Three deduction Transactions and three
+    # PendingCharge rows now share this (lesson_id, student_id) pair - only
+    # the latest (still-open) one may ever have a nonzero remaining, and it
+    # must still be counted exactly once regardless of how many old episodes
+    # pile up behind it.
+    teacher, group, student, lesson, teacher_headers = _setup_lesson(
+        client, superadmin_headers, admin_headers,
+        teacher_phone="+998900700017", student_phone="+998900700018", lesson_price=33000, deposit=0,
+    )
+
+    client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present"}]},
+    )
+    for status in ("excused", "unexcused", "excused", "present"):
+        resp = client.put(
+            f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+            headers=teacher_headers,
+            json={"status": status},
+        )
+        assert resp.status_code == 200, resp.text
+
+    resp = client.get(
+        "/api/v1/transactions", headers=admin_headers, params={"student_id": student["id"]}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["total_pending"] == 33000.0

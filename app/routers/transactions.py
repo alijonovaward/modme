@@ -113,8 +113,13 @@ def list_transactions(
     )
 
     total = query.count()
+    # Excludes a deposit tied to a lesson (lesson_id set) - that's always the
+    # refund _reverse_lesson_fee posts when an attendance correction reverses
+    # an already-charged lesson, never a genuine new top-up (which never sets
+    # lesson_id). Counting it here would show money "coming in" that's really
+    # just the system undoing its own earlier charge.
     total_deposits = (
-        query.filter(Transaction.type == TransactionType.deposit)
+        query.filter(Transaction.type == TransactionType.deposit, Transaction.lesson_id.is_(None))
         .with_entities(func.sum(Transaction.amount))
         .scalar()
         or 0.0
@@ -130,9 +135,16 @@ def list_transactions(
     # PendingCharge, if any, and sums its live derived remaining amount. A manual
     # withdrawal (lesson_id is None) never matches, so it's correctly never
     # counted as "pending".
+    #
+    # The join below only matches on (lesson_id, student_id), not episode - a
+    # pair charged, reversed, and recharged has TWO deduction Transactions and
+    # TWO PendingCharge rows sharing that same (lesson_id, student_id), so it
+    # fans out to both combinations. .distinct() on (id, remaining) collapses
+    # that back down to one row per PendingCharge before summing, so the same
+    # episode's remaining amount is never added in twice.
     settled_sq = settled_pending_subquery(db)
     remaining_expr = remaining_pending_expr(settled_sq)
-    total_pending = (
+    pending_rows = (
         join_remaining_pending(
             query.filter(Transaction.type == TransactionType.deduction).join(
                 PendingCharge,
@@ -144,10 +156,11 @@ def list_transactions(
             settled_sq,
         )
         .filter(remaining_expr > 0)
-        .with_entities(func.sum(remaining_expr))
-        .scalar()
-        or 0.0
+        .with_entities(PendingCharge.id, remaining_expr.label("remaining"))
+        .distinct()
+        .subquery()
     )
+    total_pending = db.query(func.sum(pending_rows.c.remaining)).scalar() or 0.0
     # Real cash collected in this window, independent of when the underlying
     # charge was created - see LessonCollectionEvent for why this can't be
     # derived from total_deductions/total_pending alone. A manual withdrawal
