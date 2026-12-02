@@ -1,6 +1,6 @@
 import enum
 
-from sqlalchemy import Boolean, Column, Integer, ForeignKey, Enum, Date, Time, UniqueConstraint
+from sqlalchemy import Boolean, Column, Integer, ForeignKey, Enum, Date, Numeric, Time, UniqueConstraint
 
 from app.db.session import Base
 
@@ -23,3 +23,8 @@ class Lesson(Base):
     end_time = Column(Time, nullable=True)
     status = Column(Enum(LessonStatus), default=LessonStatus.planned, nullable=False)
     reminder_sent = Column(Boolean, nullable=False, default=False)
+    # Locked in the first time this lesson is ever charged (see _sync_lesson_charge) -
+    # NULL until then. Keeps a later group.lesson_price change from silently
+    # changing what a RE-charge (after a reversal) costs for a lesson that was
+    # already billed at the old price.
+    price = Column(Numeric(14, 0), nullable=True)

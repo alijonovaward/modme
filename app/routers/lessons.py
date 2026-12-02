@@ -358,6 +358,11 @@ def _sync_lesson_charge(
         return False
 
     if not was_charged and not was_pending and should_charge:
+        # Locked in on this lesson's first-ever charge, so a later change to
+        # group.lesson_price can't silently change what a RE-charge (after a
+        # reversal) costs for a lesson that was already billed at the old price.
+        if lesson.price is None:
+            lesson.price = group.lesson_price
         return _apply_lesson_fee(
             db,
             student,
@@ -365,7 +370,7 @@ def _sync_lesson_charge(
             teacher,
             teacher.id if teacher else group.teacher_id,
             teacher_percentage,
-            group.lesson_price,
+            lesson.price,
             created_by_id,
             comment_suffix,
         )
@@ -869,8 +874,8 @@ def mark_attendance(
                     item.status,
                     item.correct_count,
                     item.total_count,
-                    group.lesson_price if should_charge and not is_pending else None,
-                    group.lesson_price if is_pending else None,
+                    (lesson.price or group.lesson_price) if should_charge and not is_pending else None,
+                    (lesson.price or group.lesson_price) if is_pending else None,
                     item.is_trial,
                 ),
             )
@@ -979,7 +984,7 @@ def update_attendance(
                 payload.status,
                 payload.correct_count,
                 payload.total_count,
-                group.lesson_price if should_charge else None,
+                (lesson.price or group.lesson_price) if should_charge else None,
                 None,
                 payload.is_trial,
             ),

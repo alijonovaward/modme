@@ -2,6 +2,7 @@ from datetime import date, datetime, timedelta, timezone
 
 from app.models.attendance import Attendance
 from app.models.group_student import GroupStudent, GroupStudentStatus
+from app.models.lesson import Lesson
 from app.models.user import User
 from tests.conftest import add_student_to_group, auth_headers, login, make_group, make_lesson, make_staff, make_student, make_subject
 
@@ -370,6 +371,64 @@ def test_correcting_attendance_after_group_is_reassigned_claws_back_the_original
 
     assert _balance(db_session, teacher_a["id"]) == 0.0, "the teacher who actually earned it must be clawed back"
     assert _balance(db_session, teacher_b["id"]) == 0.0, "the new teacher never earned from this lesson"
+
+
+def test_recharging_a_lesson_after_a_price_change_still_uses_the_original_price(
+    client, superadmin_headers, admin_headers, db_session
+):
+    """Regression test: a lesson's price must be locked in on its first charge - a
+    later group.lesson_price change must not change what a RE-charge (after a
+    reversal) costs for a lesson that was already billed at the old price."""
+    teacher, group, lesson, students, teacher_headers = _setup_lesson_with_attendance(
+        client, superadmin_headers, admin_headers, teacher_phone="+998900500090", student_phones=["+998900500091"],
+        lesson_price=50000,
+    )
+    student = students[0]
+
+    resp = client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present", "correct_count": 5, "total_count": 5}]},
+    )
+    assert resp.status_code == 201, resp.text
+    assert _balance(db_session, student["id"]) == 450000.0  # 500000 - 50000
+    assert _balance(db_session, teacher["id"]) == 20000.0  # 40% of 50000
+
+    resp = client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "excused"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert _balance(db_session, student["id"]) == 500000.0
+    assert _balance(db_session, teacher["id"]) == 0.0
+
+    resp = client.put(
+        f"/api/v1/groups/{group['id']}",
+        headers=admin_headers,
+        json={
+            "name": group["name"],
+            "subject_id": group["subject_id"],
+            "teacher_id": teacher["id"],
+            "lesson_price": 70000,
+            "schedule": [],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+
+    # Recharge (present again) - must use the ORIGINAL 50000, not the new 70000.
+    resp = client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "present", "correct_count": 5, "total_count": 5},
+    )
+    assert resp.status_code == 200, resp.text
+    assert _balance(db_session, student["id"]) == 450000.0
+    assert _balance(db_session, teacher["id"]) == 20000.0
+
+    db_session.expire_all()
+    refreshed_lesson = db_session.get(Lesson, lesson["id"])
+    assert refreshed_lesson.price == 50000
 
 
 def test_freezing_student_after_a_lesson_was_charged_does_not_retroactively_refund_it(

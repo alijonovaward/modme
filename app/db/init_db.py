@@ -43,6 +43,7 @@ REQUIRED_COLUMNS = {
         "start_time": "TIME",
         "end_time": "TIME",
         "reminder_sent": "BOOLEAN",
+        "price": "NUMERIC(14, 0)",
     },
     "lesson_collection_events": {
         "episode_id": "INTEGER",
