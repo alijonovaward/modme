@@ -10,14 +10,14 @@ from app.models.lesson import Lesson, LessonStatus
 from app.models.user import User
 
 UPCOMING_LESSON_CHECK_INTERVAL_SECONDS = 60
-UPCOMING_LESSON_REMINDER_MIN_LEAD = timedelta(minutes=9)
-UPCOMING_LESSON_REMINDER_MAX_LEAD = timedelta(minutes=11)
+UPCOMING_LESSON_REMINDER_THRESHOLD = timedelta(minutes=15)
 
 
 def check_upcoming_lessons(db: Session) -> None:
-    """Sends a one-off Telegram reminder to each teacher whose lesson starts in
-    ~10 minutes. Pure DB-session-in, no session lifecycle - kept separate from
-    _run_upcoming_lessons_check so it's directly testable against a test session."""
+    """Sends a one-off Telegram reminder to each teacher as soon as their lesson
+    has under 15 minutes left to start. Pure DB-session-in, no session lifecycle -
+    kept separate from _run_upcoming_lessons_check so it's directly testable
+    against a test session."""
     now = datetime.now()
     rows = (
         db.query(Lesson, Group, User)
@@ -34,7 +34,7 @@ def check_upcoming_lessons(db: Session) -> None:
     )
     for lesson, group, teacher in rows:
         remaining = datetime.combine(lesson.lesson_date, lesson.start_time) - now
-        if not (UPCOMING_LESSON_REMINDER_MIN_LEAD <= remaining < UPCOMING_LESSON_REMINDER_MAX_LEAD):
+        if not (timedelta(0) < remaining <= UPCOMING_LESSON_REMINDER_THRESHOLD):
             continue
 
         # Atomically claim this lesson before sending anything - if another worker
@@ -53,7 +53,7 @@ def check_upcoming_lessons(db: Session) -> None:
             send_telegram_message(
                 teacher.telegram_chat_id,
                 f"⏰ {group.name} guruhi darsi {lesson.start_time.strftime('%H:%M')}da "
-                "boshlanadi — 10 daqiqa qoldi.",
+                "boshlanadi — 15 daqiqadan kam vaqt qoldi.",
             )
 
 

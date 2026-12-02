@@ -27,7 +27,7 @@ def _set_telegram(db_session, user_id: int, chat_id: str = "12345"):
     db_session.commit()
 
 
-def test_sends_reminder_for_lesson_starting_in_10_minutes(client, superadmin_headers, admin_headers, db_session):
+def test_sends_reminder_once_under_15_minutes_remain(client, superadmin_headers, admin_headers, db_session):
     teacher = make_staff(client, superadmin_headers, role="teacher", phone="+998900600001")
     subject = make_subject(client, admin_headers, "Reminder-Subject")
     group = make_group(client, admin_headers, subject_id=subject["id"], teacher_id=teacher["id"])
@@ -62,13 +62,28 @@ def test_does_not_resend_once_marked(client, superadmin_headers, admin_headers, 
     mocked_send.assert_not_called()
 
 
-def test_ignores_lesson_outside_the_10_minute_window(client, superadmin_headers, admin_headers, db_session):
+def test_ignores_lesson_more_than_15_minutes_away(client, superadmin_headers, admin_headers, db_session):
     teacher = make_staff(client, superadmin_headers, role="teacher", phone="+998900600003")
     subject = make_subject(client, admin_headers, "Reminder-Subject-3")
     group = make_group(client, admin_headers, subject_id=subject["id"], teacher_id=teacher["id"])
     _set_telegram(db_session, teacher["id"])
 
-    start_time = (datetime.now() + timedelta(hours=2)).time().replace(microsecond=0)
+    start_time = (datetime.now() + timedelta(minutes=16)).time().replace(microsecond=0)
+    _make_lesson(db_session, group_id=group["id"], start_time=start_time)
+
+    with patch("app.core.lesson_reminders.send_telegram_message") as mocked_send:
+        check_upcoming_lessons(db_session)
+
+    mocked_send.assert_not_called()
+
+
+def test_ignores_lesson_that_already_started(client, superadmin_headers, admin_headers, db_session):
+    teacher = make_staff(client, superadmin_headers, role="teacher", phone="+998900600006")
+    subject = make_subject(client, admin_headers, "Reminder-Subject-6")
+    group = make_group(client, admin_headers, subject_id=subject["id"], teacher_id=teacher["id"])
+    _set_telegram(db_session, teacher["id"])
+
+    start_time = (datetime.now() - timedelta(minutes=5)).time().replace(microsecond=0)
     _make_lesson(db_session, group_id=group["id"], start_time=start_time)
 
     with patch("app.core.lesson_reminders.send_telegram_message") as mocked_send:
