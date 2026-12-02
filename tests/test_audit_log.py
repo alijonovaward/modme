@@ -285,6 +285,43 @@ def test_routine_lesson_charge_and_earning_do_not_appear_in_the_audit_log(
     assert {l["action"] for l in staff_entries} == {"staff.created"}
 
 
+def test_attendance_correction_refund_does_not_appear_as_a_manual_deposit(
+    client, superadmin_headers, admin_headers
+):
+    teacher = make_staff(client, superadmin_headers, role="teacher", phone="+998900600014")
+    student = make_student(client, admin_headers, phone="+998900600015")
+    subject = make_subject(client, admin_headers, "Audit-Subject-5")
+    group = make_group(
+        client, admin_headers, subject_id=subject["id"], teacher_id=teacher["id"], lesson_price=50000
+    )
+    add_student_to_group(client, admin_headers, group_id=group["id"], student_id=student["id"])
+    client.post(
+        f"/api/v1/students/{student['id']}/deposit", headers=admin_headers, json={"amount": 500000}
+    )
+    lesson = make_lesson(client, admin_headers, group_id=group["id"])
+    teacher_headers = auth_headers(login(client, teacher["phone"], "pass123"))
+
+    client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present", "correct_count": 5, "total_count": 5}]},
+    )
+    resp = client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "excused"},
+    )
+    assert resp.status_code == 200, resp.text
+
+    logs = client.get("/api/v1/admin/audit-logs", headers=superadmin_headers).json()["items"]
+    student_entries = [l for l in logs if l["target_id"] == student["id"] and l["target_type"] == "student"]
+    # The refund the reversal posts is a deposit-type Transaction, but it's an
+    # automatic correction, not a deliberate admin/teacher decision to add
+    # money - only the earlier manual deposit must show up here.
+    assert {l["action"] for l in student_entries} == {"student.created", "transaction.deposit"}
+    assert sum(1 for l in student_entries if l["action"] == "transaction.deposit") == 1
+
+
 def test_updating_a_student_writes_an_audit_log_entry(client, superadmin_headers, admin_headers):
     student = make_student(client, admin_headers, full_name="Old Name", phone="+998900600015")
 

@@ -400,7 +400,7 @@ def list_audit_logs(
         db.query(Transaction)
         .filter(
             or_(
-                Transaction.type == TransactionType.deposit,
+                and_(Transaction.type == TransactionType.deposit, Transaction.lesson_id.is_(None)),
                 and_(Transaction.type == TransactionType.deduction, Transaction.lesson_id.is_(None)),
             )
         )
