@@ -289,6 +289,7 @@ export interface LessonListPage extends Page<LessonListItem> {
 export interface TransactionListPage extends Page<TransactionListItem> {
   total_deposits: number;
   total_deductions: number;
+  total_pending: number;
 }
 
 export interface TeacherTransactionListPage extends Page<TeacherTransactionGlobalListItem> {

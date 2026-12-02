@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func
+from sqlalchemy import and_, func
 from sqlalchemy.orm import Session, aliased
 
 from app.core.deps import require_roles
@@ -10,6 +10,7 @@ from app.core.excel import xlsx_response
 from app.db.session import get_db
 from app.models.group import Group
 from app.models.lesson import Lesson
+from app.models.pending_charge import PendingCharge
 from app.models.transaction import Transaction, TransactionType
 from app.models.user import User, UserRole
 from app.schemas.transaction import TransactionListItemOut, TransactionListOut
@@ -90,6 +91,24 @@ def list_transactions(
         .scalar()
         or 0.0
     )
+    # Of total_deductions, how much is still uncollected (student balance couldn't
+    # cover it at charge time) - joins each deduction to its lesson+student's current
+    # unresolved PendingCharge, if any. A manual withdrawal (lesson_id is None) never
+    # matches, so it's correctly never counted as "pending".
+    total_pending = (
+        query.filter(Transaction.type == TransactionType.deduction)
+        .join(
+            PendingCharge,
+            and_(
+                PendingCharge.lesson_id == Transaction.lesson_id,
+                PendingCharge.student_id == Transaction.student_id,
+                PendingCharge.resolved_at.is_(None),
+            ),
+        )
+        .with_entities(func.sum(PendingCharge.amount))
+        .scalar()
+        or 0.0
+    )
 
     rows = (
         query.order_by(Transaction.created_at.desc())
@@ -122,6 +141,7 @@ def list_transactions(
         page_size=page_size,
         total_deposits=total_deposits,
         total_deductions=total_deductions,
+        total_pending=total_pending,
     )
 
 

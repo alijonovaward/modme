@@ -93,6 +93,7 @@ class TransactionListOut(BaseModel):
     page_size: int
     total_deposits: float
     total_deductions: float
+    total_pending: float
 
 
 class TeacherTransactionListOut(BaseModel):

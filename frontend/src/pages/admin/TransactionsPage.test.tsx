@@ -50,6 +50,7 @@ beforeEach(() => {
     page_size: 20,
     total_deposits: 0,
     total_deductions: 0,
+    total_pending: 0,
   });
   vi.mocked(listGroups).mockReset().mockResolvedValue([]);
   vi.mocked(listStudents).mockReset().mockResolvedValue([]);

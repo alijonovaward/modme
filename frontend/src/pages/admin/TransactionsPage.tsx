@@ -112,7 +112,7 @@ export function TransactionsPage() {
   const [selectedTeacherTx, setSelectedTeacherTx] = useState<TeacherTransactionGlobalListItem | null>(null);
   const [studentPage, setStudentPage] = useState(1);
   const [studentTotal, setStudentTotal] = useState(0);
-  const [studentSums, setStudentSums] = useState({ deposits: 0, deductions: 0 });
+  const [studentSums, setStudentSums] = useState({ deposits: 0, deductions: 0, pending: 0 });
 
   const [teacherPage, setTeacherPage] = useState(1);
   const [teacherTotal, setTeacherTotal] = useState(0);
@@ -134,7 +134,11 @@ export function TransactionsPage() {
       });
       setTransactions(data.items);
       setStudentTotal(data.total);
-      setStudentSums({ deposits: data.total_deposits, deductions: data.total_deductions });
+      setStudentSums({
+        deposits: data.total_deposits,
+        deductions: data.total_deductions,
+        pending: data.total_pending,
+      });
       setStudentPage(data.page);
     } catch (err) {
       setError(extractErrorMessage(err));
@@ -232,6 +236,8 @@ export function TransactionsPage() {
 
   const totalDeposits = studentSums.deposits;
   const totalDeductions = studentSums.deductions;
+  const totalPending = studentSums.pending;
+  const totalCollectedDeductions = totalDeductions - totalPending;
   const totalEarnings = teacherSums.earnings;
   const totalPayouts = teacherSums.payouts;
 
@@ -336,7 +342,7 @@ export function TransactionsPage() {
         </div>
 
         {!isLoading && tab === "student" && (
-          <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div className="mb-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
             <StatTile
               label="Jami to'ldirilgan"
               value={`${totalDeposits.toLocaleString("uz-UZ")} so'm`}
@@ -344,9 +350,15 @@ export function TransactionsPage() {
               isPrivate={isPrivate}
             />
             <StatTile
-              label="Jami yechilgan"
-              value={`${totalDeductions.toLocaleString("uz-UZ")} so'm`}
+              label="Real yechilgan"
+              value={`${totalCollectedDeductions.toLocaleString("uz-UZ")} so'm`}
               color="red"
+              isPrivate={isPrivate}
+            />
+            <StatTile
+              label="Kutilmoqda"
+              value={`${totalPending.toLocaleString("uz-UZ")} so'm`}
+              color="amber"
               isPrivate={isPrivate}
             />
           </div>
