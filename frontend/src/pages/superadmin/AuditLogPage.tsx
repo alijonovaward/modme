@@ -61,10 +61,16 @@ const GROUP_STATUS_LABELS: Record<string, string> = {
 };
 
 function formatDateTime(value: string): string {
-  return new Date(value).toLocaleString("uz-UZ", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+  // Built manually instead of via dateStyle/timeStyle: some environments'
+  // "uz-UZ" locale data is missing month names for the "medium" preset and
+  // leak a raw pattern like "2026 M12 1" instead of formatting it.
+  const d = new Date(value);
+  const day = String(d.getDate()).padStart(2, "0");
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const year = d.getFullYear();
+  const hours = String(d.getHours()).padStart(2, "0");
+  const minutes = String(d.getMinutes()).padStart(2, "0");
+  return `${day}.${month}.${year} ${hours}:${minutes}`;
 }
 
 function targetHref(log: AuditLogItem): string | null {
