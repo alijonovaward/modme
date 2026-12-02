@@ -314,19 +314,18 @@ def _sync_lesson_charge(
     episode_id, was_charged = current_episode(db, lesson.id, student_id)
 
     # Summed (not a bare scalar) because this pair can have more than one
-    # historical PendingCharge row (one per past episode) - but by
+    # historical PendingCharge row (one per past episode, or a legacy
+    # episode_id=NULL row from before episode tracking existed) - but by
     # construction at most the current (still-open) episode's row can ever
     # have a nonzero remaining, so the sum is exactly that episode's remaining.
-    was_pending = False
-    if episode_id is not None:
-        settled_sq = settled_pending_subquery(db)
-        remaining_expr = remaining_pending_expr(settled_sq)
-        old_pending_remaining = (
-            join_remaining_pending(db.query(func.sum(remaining_expr)), settled_sq)
-            .filter(PendingCharge.lesson_id == lesson.id, PendingCharge.student_id == student_id)
-            .scalar()
-        )
-        was_pending = old_pending_remaining is not None and old_pending_remaining > 0
+    settled_sq = settled_pending_subquery(db)
+    remaining_expr = remaining_pending_expr(settled_sq)
+    old_pending_remaining = (
+        join_remaining_pending(db.query(func.sum(remaining_expr)), settled_sq)
+        .filter(PendingCharge.lesson_id == lesson.id, PendingCharge.student_id == student_id)
+        .scalar()
+    )
+    was_pending = old_pending_remaining is not None and old_pending_remaining > 0
 
     if was_charged and not should_charge:
         _reverse_lesson_fee(db, student, lesson, created_by_id, comment_suffix, episode_id)

@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.models.lesson_collection_event import LessonCollectionEvent, LessonCollectionEventKind
 from app.models.pending_charge import PendingCharge
+from app.models.transaction import Transaction, TransactionType
 
 
 def current_episode(db: Session, lesson_id: int, student_id: int):
@@ -13,7 +14,14 @@ def current_episode(db: Session, lesson_id: int, student_id: int):
 
     A lesson+student pair can be charged, reversed, and charged again any
     number of times over its life - each _apply_lesson_fee call starts a new
-    episode, so callers must only ever act on the latest one."""
+    episode, so callers must only ever act on the latest one.
+
+    Falls back to a pre-ledger legacy signal (a deduction Transaction, with a
+    NULL-episode_id reversal event as its close marker) when no charge_time
+    event exists at all for this pair - that's the case for every charge made
+    before this ledger existed, which must still be reversible after this
+    ships. Everywhere else in this module already treats a NULL episode_id as
+    "the one legacy episode", so this stays consistent with that."""
     episode_id = (
         db.query(func.max(LessonCollectionEvent.id))
         .filter(
@@ -23,18 +31,42 @@ def current_episode(db: Session, lesson_id: int, student_id: int):
         )
         .scalar()
     )
-    if episode_id is None:
-        return None, False
-    was_reversed = (
-        db.query(LessonCollectionEvent.id)
+    if episode_id is not None:
+        was_reversed = (
+            db.query(LessonCollectionEvent.id)
+            .filter(
+                LessonCollectionEvent.episode_id == episode_id,
+                LessonCollectionEvent.kind == LessonCollectionEventKind.reversal,
+            )
+            .first()
+            is not None
+        )
+        return episode_id, not was_reversed
+
+    legacy_charged = (
+        db.query(Transaction.id)
         .filter(
-            LessonCollectionEvent.episode_id == episode_id,
-            LessonCollectionEvent.kind == LessonCollectionEventKind.reversal,
+            Transaction.lesson_id == lesson_id,
+            Transaction.student_id == student_id,
+            Transaction.type == TransactionType.deduction,
         )
         .first()
         is not None
     )
-    return episode_id, not was_reversed
+    if not legacy_charged:
+        return None, False
+    legacy_was_reversed = (
+        db.query(LessonCollectionEvent.id)
+        .filter(
+            LessonCollectionEvent.lesson_id == lesson_id,
+            LessonCollectionEvent.student_id == student_id,
+            LessonCollectionEvent.kind == LessonCollectionEventKind.reversal,
+            LessonCollectionEvent.episode_id.is_(None),
+        )
+        .first()
+        is not None
+    )
+    return None, not legacy_was_reversed
 
 
 def settled_pending_subquery(db: Session):
