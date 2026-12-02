@@ -384,3 +384,68 @@ def test_reversing_a_settled_charge_sweeps_the_refund_into_other_pending_charges
     resp = client.get(f"/api/v1/students/{student['id']}/pending-charges", headers=admin_headers)
     assert resp.status_code == 200, resp.text
     assert resp.json() == []
+
+
+def test_reversing_a_never_collected_charge_does_not_sweep_fake_money_into_other_pending_charges(
+    client, superadmin_headers, admin_headers, db_session
+):
+    """A charge that went straight to pending (the student had zero balance,
+    so NOTHING was ever actually collected for it) still refunds its full fee
+    on reversal - balance always carries the full fee as debt regardless of
+    what was ever really collected. But that refund is pure debt
+    cancellation, not real money: it must NOT sweep into this student's
+    OTHER, completely unrelated pending charges, or the system manufactures
+    real-looking teacher earnings out of a debt write-off that never
+    involved any actual cash."""
+    teacher = make_staff(client, superadmin_headers, role="teacher", phone="+998900900105", teacher_percentage=50)
+    subject = make_subject(client, admin_headers, "No-Fake-Money-Subject")
+    group_a = make_group(
+        client, admin_headers, name="NoFake-A", subject_id=subject["id"], teacher_id=teacher["id"], lesson_price=33000
+    )
+    group_b = make_group(
+        client, admin_headers, name="NoFake-B", subject_id=subject["id"], teacher_id=teacher["id"], lesson_price=35500
+    )
+    student = make_student(client, admin_headers, phone="+998900900106")
+    add_student_to_group(client, admin_headers, group_id=group_a["id"], student_id=student["id"])
+    add_student_to_group(client, admin_headers, group_id=group_b["id"], student_id=student["id"])
+    lesson_a = make_lesson(client, admin_headers, group_id=group_a["id"], lesson_date="2026-10-09")
+    lesson_b = make_lesson(client, admin_headers, group_id=group_b["id"], lesson_date="2026-10-10")
+    teacher_headers = auth_headers(login(client, teacher["phone"], "pass123"))
+
+    # Neither charge ever collects anything - the student has zero balance
+    # throughout. Lesson B is charged FIRST, so its PendingCharge is OLDER
+    # than lesson A's - a FIFO sweep started by reversing lesson A would
+    # reach B's before even reaching A's own (still-open) remainder,
+    # exactly the shape that let a never-collected refund leak into an
+    # older, unrelated charge.
+    client.post(
+        f"/api/v1/lessons/{lesson_b['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present"}]},
+    )
+    client.post(
+        f"/api/v1/lessons/{lesson_a['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present"}]},
+    )
+    assert _balance(db_session, student["id"]) == -68500.0
+    assert _balance(db_session, teacher["id"]) == 0.0
+
+    # Lesson A's attendance was a mistake - correcting it to "excused"
+    # refunds its full 33000 (cancelling that debt), but since none of it
+    # was ever real money, lesson B's pending charge (35500) must stay
+    # completely untouched and the teacher must still hold nothing.
+    resp = client.put(
+        f"/api/v1/lessons/{lesson_a['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "excused"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert _balance(db_session, student["id"]) == -35500.0
+    assert _balance(db_session, teacher["id"]) == 0.0
+
+    resp = client.get(f"/api/v1/students/{student['id']}/pending-charges", headers=admin_headers)
+    assert resp.status_code == 200, resp.text
+    pending = resp.json()
+    assert [c["lesson_id"] for c in pending] == [lesson_b["id"]]
+    assert pending[0]["amount"] == 35500.0

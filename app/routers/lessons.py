@@ -185,10 +185,21 @@ def _reverse_lesson_fee(
     """Undoes everything `_apply_lesson_fee` did for this lesson+student's CURRENT
     (still-open) episode: refunds the full original fee to the student, claws back
     every teacher earning tied to that episode (including ones credited later via
-    partial pending-charge settlements), and logs a `reversal` LessonCollectionEvent
+    partial pending-charge settlements), logs a `reversal` LessonCollectionEvent
     that zeroes out this episode's PendingCharge for good (see
     `remaining_pending_expr`) - any PendingCharge row itself is never touched or
-    deleted, it's a permanent record of what was originally pending.
+    deleted, it's a permanent record of what was originally pending - and sweeps
+    whatever of the refund was REAL money (`previously_collected`, never the full
+    refund) into this student's other still-open pending charges, exactly like a
+    deposit would.
+
+    That sweep amount is deliberately `previously_collected`, not the full refund:
+    a charge that was never actually collected (the student had no balance for it,
+    so it sat fully pending) refunds its full fee too - balance always reflects the
+    full fee as debt regardless of what was ever really collected - but that refund
+    is pure debt cancellation, not money that ever existed. Sweeping the full refund
+    into unrelated pending charges would manufacture real-looking teacher earnings
+    out of a debt write-off that never involved any actual cash.
 
     `episode_id` (the id of the charge_time event that opened this episode, from
     `current_episode`) scopes everything below to THIS episode only - a
@@ -229,12 +240,6 @@ def _reverse_lesson_fee(
                 lesson_id=lesson.id,
             )
         )
-        # This refund frees up balance exactly like a deposit does, so it must
-        # settle this student's other still-open pending charges the same
-        # way - otherwise a refund can sit in balance as a visible surplus
-        # while unrelated PendingCharge rows (and the teachers they're owed
-        # to) stay stuck showing as unpaid.
-        _settle_pending_charges(db, student, refund_amount)
 
     # episode_id IS NULL only ever means "this pair's one-and-only
     # pre-episode-tracking legacy charge" - which is exactly what
@@ -310,6 +315,15 @@ def _reverse_lesson_fee(
             episode_id=episode_id,
         )
     )
+
+    if previously_collected > 0:
+        # Flush first so this episode's own PendingCharge is already visible
+        # as closed (the reversal just above) before the sweep's query runs -
+        # this session has autoflush disabled, and without this, the sweep
+        # could re-settle this same episode's remainder against itself
+        # instead of only reaching genuinely other open charges.
+        db.flush()
+        _settle_pending_charges(db, student, previously_collected)
 
 
 def _sync_lesson_charge(
