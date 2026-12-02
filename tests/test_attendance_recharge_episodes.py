@@ -180,3 +180,65 @@ def test_legacy_pending_charge_with_no_ledger_rows_is_still_reversible(
     resp = client.get(f"/api/v1/students/{student['id']}/pending-charges", headers=admin_headers)
     assert resp.status_code == 200, resp.text
     assert resp.json() == []
+
+
+def test_reversing_a_settled_charge_sweeps_the_refund_into_other_pending_charges(
+    client, superadmin_headers, admin_headers, db_session
+):
+    """A reversal's refund frees up balance exactly like a fresh deposit does,
+    so it must settle this student's OTHER still-open pending charges too -
+    not just sit in balance as an unexplained surplus while unrelated debt
+    stays reported as unpaid."""
+    teacher = make_staff(client, superadmin_headers, role="teacher", phone="+998900900101", teacher_percentage=40)
+    subject = make_subject(client, admin_headers, "Sweep-Subject")
+    group_a = make_group(
+        client, admin_headers, name="Sweep-A", subject_id=subject["id"], teacher_id=teacher["id"], lesson_price=50000
+    )
+    group_b = make_group(
+        client, admin_headers, name="Sweep-B", subject_id=subject["id"], teacher_id=teacher["id"], lesson_price=30000
+    )
+    student = make_student(client, admin_headers, phone="+998900900102")
+    add_student_to_group(client, admin_headers, group_id=group_a["id"], student_id=student["id"])
+    add_student_to_group(client, admin_headers, group_id=group_b["id"], student_id=student["id"])
+    lesson_a = make_lesson(client, admin_headers, group_id=group_a["id"], lesson_date="2026-10-09")
+    lesson_b = make_lesson(client, admin_headers, group_id=group_b["id"], lesson_date="2026-10-10")
+    teacher_headers = auth_headers(login(client, teacher["phone"], "pass123"))
+
+    # Both charges go fully to pending - the student has no balance yet.
+    client.post(
+        f"/api/v1/lessons/{lesson_a['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present"}]},
+    )
+    client.post(
+        f"/api/v1/lessons/{lesson_b['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present"}]},
+    )
+    assert _balance(db_session, student["id"]) == -80000.0
+
+    # A deposit settles the oldest pending charge (lesson A, 50000) in full;
+    # lesson B's 30000 stays pending.
+    client.post(f"/api/v1/students/{student['id']}/deposit", headers=admin_headers, json={"amount": 50000})
+    assert _balance(db_session, student["id"]) == -30000.0
+    assert _balance(db_session, teacher["id"]) == 20000.0
+    resp = client.get(f"/api/v1/students/{student['id']}/pending-charges", headers=admin_headers)
+    assert [c["lesson_id"] for c in resp.json()] == [lesson_b["id"]]
+
+    # Lesson A's attendance was a mistake - correcting it to "excused"
+    # reverses an already-settled episode: refunds 50000 and claws back the
+    # teacher's 20000. That refund must then sweep lesson B's still-open
+    # 30000 pending charge, crediting the teacher 40% of it (12000), leaving
+    # only the genuine 20000 surplus in the student's balance.
+    resp = client.put(
+        f"/api/v1/lessons/{lesson_a['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "excused"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert _balance(db_session, student["id"]) == 20000.0
+    assert _balance(db_session, teacher["id"]) == 12000.0
+
+    resp = client.get(f"/api/v1/students/{student['id']}/pending-charges", headers=admin_headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == []

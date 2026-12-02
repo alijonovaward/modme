@@ -31,6 +31,7 @@ from app.models.subject import Subject
 from app.models.teacher_transaction import TeacherTransaction, TeacherTransactionType
 from app.models.transaction import Transaction, TransactionType
 from app.models.user import User, UserRole
+from app.routers.students import _settle_pending_charges
 from app.schemas.attendance import (
     AttendanceCreate,
     AttendanceDetailOut,
@@ -228,6 +229,12 @@ def _reverse_lesson_fee(
                 lesson_id=lesson.id,
             )
         )
+        # This refund frees up balance exactly like a deposit does, so it must
+        # settle this student's other still-open pending charges the same
+        # way - otherwise a refund can sit in balance as a visible surplus
+        # while unrelated PendingCharge rows (and the teachers they're owed
+        # to) stay stuck showing as unpaid.
+        _settle_pending_charges(db, student, refund_amount)
 
     earnings = (
         db.query(TeacherTransaction)
