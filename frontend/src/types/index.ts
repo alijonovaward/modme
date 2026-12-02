@@ -215,7 +215,11 @@ export interface StatsOverview {
   total_teacher_earnings: number;
   total_teacher_payouts: number;
   total_student_balance: number;
+  total_student_pending: number;
+  total_teacher_balance: number;
+  total_teacher_pending: number;
   total_center_revenue: number;
+  total_center_pending: number;
 }
 
 export interface StudentAttendanceHistoryItem {

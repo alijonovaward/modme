@@ -12,7 +12,6 @@ import {
   Combobox,
   ErrorMessage,
   extractErrorMessage,
-  Input,
   Label,
   Modal,
   PrivacyToggle,
@@ -21,14 +20,12 @@ import {
 } from "../../components/ui";
 import type { GroupListItem, StatsOverview, Subject, User } from "../../types";
 import { Layout } from "../../components/Layout";
-import { currentMonthRange } from "../../utils/date";
 
 function formatSom(amount: number): string {
   return `${amount.toLocaleString("uz-UZ")} so'm`;
 }
 
 const DEFAULT_FILTERS = {
-  ...currentMonthRange(),
   subjectId: "",
   groupId: "",
   teacherId: "",
@@ -46,8 +43,6 @@ export function StatsPage() {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
 
-  const [dateFrom, setDateFrom] = useState(DEFAULT_FILTERS.dateFrom);
-  const [dateTo, setDateTo] = useState(DEFAULT_FILTERS.dateTo);
   const [subjectId, setSubjectId] = useState("");
   const [groupId, setGroupId] = useState("");
   const [teacherId, setTeacherId] = useState("");
@@ -59,8 +54,6 @@ export function StatsPage() {
     setIsLoading(true);
     try {
       const data = await getStatsOverview({
-        date_from: filters.dateFrom ? `${filters.dateFrom}T00:00:00` : undefined,
-        date_to: filters.dateTo ? `${filters.dateTo}T23:59:59` : undefined,
         group_id: filters.groupId ? Number(filters.groupId) : undefined,
         teacher_id: filters.teacherId ? Number(filters.teacherId) : undefined,
         student_id: filters.studentId ? Number(filters.studentId) : undefined,
@@ -83,8 +76,6 @@ export function StatsPage() {
   }, []);
 
   const openModal = () => {
-    setDateFrom(appliedFilters.dateFrom);
-    setDateTo(appliedFilters.dateTo);
     setSubjectId(appliedFilters.subjectId);
     setGroupId(appliedFilters.groupId);
     setTeacherId(appliedFilters.teacherId);
@@ -93,15 +84,13 @@ export function StatsPage() {
   };
 
   const applyFilters = () => {
-    const next = { dateFrom, dateTo, subjectId, groupId, teacherId, studentId };
+    const next = { subjectId, groupId, teacherId, studentId };
     setAppliedFilters(next);
     setIsModalOpen(false);
     load(next);
   };
 
   const clearFilters = () => {
-    setDateFrom(DEFAULT_FILTERS.dateFrom);
-    setDateTo(DEFAULT_FILTERS.dateTo);
     setSubjectId("");
     setGroupId("");
     setTeacherId("");
@@ -143,63 +132,48 @@ export function StatsPage() {
         }
       >
         <ErrorMessage message={error} />
-        {(appliedFilters.dateFrom || appliedFilters.dateTo) && (
-          <p className="mb-4 text-sm text-slate-500 dark:text-slate-400">
-            Davr: {appliedFilters.dateFrom || "..."} — {appliedFilters.dateTo || "..."}
-          </p>
-        )}
         {isLoading || !stats ? (
           <p className="text-sm text-slate-500 dark:text-slate-400">Yuklanmoqda...</p>
         ) : (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <StatTile
-                label="O'quvchilardan jami tushgani"
-                value={formatSom(stats.total_deposits)}
-                color="green"
-                isPrivate={isPrivate}
-              />
-              <StatTile
-                label="O'quvchilar balansida qolgani"
-                value={formatSom(stats.total_student_balance)}
-                color="indigo"
-                isPrivate={isPrivate}
-              />
-              <StatTile
-                label="Darslar uchun yechilgani"
-                value={formatSom(stats.total_deductions)}
-                color="red"
-                isPrivate={isPrivate}
-              />
-            </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <StatTile
-                label="O'qituvchilarga jami tushgani"
-                value={formatSom(stats.total_teacher_earnings)}
-                color="green"
-                isPrivate={isPrivate}
-              />
-              <StatTile
-                label="O'qituvchilarga qolgani"
-                value={formatSom(stats.total_teacher_earnings - stats.total_teacher_payouts)}
-                color="indigo"
-                isPrivate={isPrivate}
-              />
-              <StatTile
-                label="O'qituvchilarga berib yuborilgani"
-                value={formatSom(stats.total_teacher_payouts)}
-                color="red"
-                isPrivate={isPrivate}
-              />
-            </div>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              <StatTile
-                label="Markazga qolgan pul"
-                value={formatSom(stats.total_center_revenue)}
-                color="violet"
-                isPrivate={isPrivate}
-              />
-            </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <StatTile
+              label="O'quvchilarning real balansi"
+              value={formatSom(stats.total_student_balance)}
+              color="indigo"
+              isPrivate={isPrivate}
+            />
+            <StatTile
+              label="O'quvchilardan kutilayotgan qarzlar"
+              value={formatSom(stats.total_student_pending)}
+              color="amber"
+              isPrivate={isPrivate}
+            />
+            <div className="hidden lg:block" />
+            <StatTile
+              label="O'qituvchilarning joriy balansi"
+              value={formatSom(stats.total_teacher_balance)}
+              color="indigo"
+              isPrivate={isPrivate}
+            />
+            <StatTile
+              label="O'qituvchilar kutayotgan komissiya"
+              value={formatSom(stats.total_teacher_pending)}
+              color="amber"
+              isPrivate={isPrivate}
+            />
+            <div className="hidden lg:block" />
+            <StatTile
+              label="Markazda real qolgan pul"
+              value={formatSom(stats.total_center_revenue)}
+              color="violet"
+              isPrivate={isPrivate}
+            />
+            <StatTile
+              label="Markaz kutilayotgan ulushi"
+              value={formatSom(stats.total_center_pending)}
+              color="amber"
+              isPrivate={isPrivate}
+            />
           </div>
         )}
       </Card>
@@ -207,16 +181,6 @@ export function StatsPage() {
       {isModalOpen && (
         <Modal title="Filterlar" onClose={() => setIsModalOpen(false)}>
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <Label>Dan</Label>
-                <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} />
-              </div>
-              <div>
-                <Label>Gacha</Label>
-                <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} />
-              </div>
-            </div>
             <div>
               <Label>Fan</Label>
               <Combobox
