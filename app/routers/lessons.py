@@ -3,7 +3,7 @@ from decimal import Decimal
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
-from sqlalchemy import case, func
+from sqlalchemy import case, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -11,6 +11,12 @@ from app.core.audit import log_action
 from app.core.deps import require_roles
 from app.core.excel import xlsx_response
 from app.core.money import ZERO, lock_user_for_update, pct_of, to_decimal
+from app.core.pending_charges import (
+    current_episode,
+    join_remaining_pending,
+    remaining_pending_expr,
+    settled_pending_subquery,
+)
 from app.core.telegram import send_telegram_message
 from app.db.session import get_db
 from app.models.attendance import Attendance, AttendanceStatus
@@ -19,6 +25,7 @@ from app.models.group_schedule import GroupSchedule
 from app.models.group_student import GroupStudent, GroupStudentStatus
 from app.models.app_state import AppState
 from app.models.lesson import Lesson, LessonStatus
+from app.models.lesson_collection_event import LessonCollectionEvent, LessonCollectionEventKind
 from app.models.pending_charge import PendingCharge
 from app.models.subject import Subject
 from app.models.teacher_transaction import TeacherTransaction, TeacherTransactionType
@@ -105,6 +112,20 @@ def _apply_lesson_fee(
         )
     )
 
+    # Always logged (even with amount=0) - its id is this charge's episode id,
+    # letting this lesson+student pair be charged, reversed, and charged again
+    # without the episodes' settlements/reversals getting conflated. Needs a
+    # flush to get its id before PendingCharge/TeacherTransaction below can
+    # reference it.
+    charge_event = LessonCollectionEvent(
+        student_id=student.id,
+        lesson_id=lesson.id,
+        kind=LessonCollectionEventKind.charge_time,
+        amount=collected_amount,
+    )
+    db.add(charge_event)
+    db.flush()
+
     if teacher is not None and collected_amount > 0:
         immediate_teacher_share = pct_of(collected_amount, teacher_percentage)
         if immediate_teacher_share > 0:
@@ -118,6 +139,7 @@ def _apply_lesson_fee(
                     type=TeacherTransactionType.lesson_earning,
                     comment=f"Dars uchun ({comment_suffix})",
                     created_by_id=created_by_id,
+                    episode_id=charge_event.id,
                 )
             )
 
@@ -131,6 +153,7 @@ def _apply_lesson_fee(
                 amount=pending_amount,
                 original_amount=pending_amount,
                 teacher_share=pending_teacher_share,
+                episode_id=charge_event.id,
             )
         )
         return True
@@ -143,11 +166,21 @@ def _reverse_lesson_fee(
     lesson: Lesson,
     created_by_id: int,
     comment_suffix: str,
+    episode_id: int,
 ) -> None:
-    """Undoes everything `_apply_lesson_fee` (or the legacy charging path) did for this
-    lesson+student: refunds the full original fee to the student, claws back every
-    teacher earning tied to this lesson (including ones credited later via partial
-    pending-charge settlements), and drops any still-unresolved PendingCharge.
+    """Undoes everything `_apply_lesson_fee` did for this lesson+student's CURRENT
+    (still-open) episode: refunds the full original fee to the student, claws back
+    every teacher earning tied to that episode (including ones credited later via
+    partial pending-charge settlements), and logs a `reversal` LessonCollectionEvent
+    that zeroes out this episode's PendingCharge for good (see
+    `remaining_pending_expr`) - any PendingCharge row itself is never touched or
+    deleted, it's a permanent record of what was originally pending.
+
+    `episode_id` (the id of the charge_time event that opened this episode, from
+    `current_episode`) scopes everything below to THIS episode only - a
+    lesson+student pair can be charged, reversed, and charged again any number of
+    times, and an earlier (already-reversed) episode's rows must never be
+    refunded/clawed-back a second time just because this pair was charged again.
 
     Earnings are clawed back from whichever teacher each one was actually credited to
     (`TeacherTransaction.teacher_id`), never from the group's current teacher - a group
@@ -155,16 +188,21 @@ def _reverse_lesson_fee(
     same-day attendance correction must not take money from that new teacher for a
     lesson they never earned from.
     """
-    deductions = (
+    # Exactly one deduction Transaction is created per episode, and this is only
+    # ever called for the latest (still-open) one, so the most recent deduction
+    # row for this pair is necessarily this episode's - no episode_id needed on
+    # Transaction itself.
+    latest_deduction = (
         db.query(Transaction)
         .filter(
             Transaction.lesson_id == lesson.id,
             Transaction.student_id == student.id,
             Transaction.type == TransactionType.deduction,
         )
-        .all()
+        .order_by(Transaction.id.desc())
+        .first()
     )
-    refund_amount = sum(-d.amount for d in deductions)
+    refund_amount = -latest_deduction.amount if latest_deduction else ZERO
     if refund_amount > 0:
         student.balance += refund_amount
         db.add(
@@ -184,6 +222,14 @@ def _reverse_lesson_fee(
             TeacherTransaction.lesson_id == lesson.id,
             TeacherTransaction.student_id == student.id,
             TeacherTransaction.type == TeacherTransactionType.lesson_earning,
+        )
+        # episode_id IS NULL matches pre-episode-tracking legacy rows, which
+        # only ever had a single episode per pair.
+        .filter(
+            or_(
+                TeacherTransaction.episode_id == episode_id,
+                TeacherTransaction.episode_id.is_(None),
+            )
         )
         .all()
     )
@@ -212,17 +258,31 @@ def _reverse_lesson_fee(
             )
         )
 
-    stale_pending = (
-        db.query(PendingCharge)
+    previously_collected = (
+        db.query(func.sum(LessonCollectionEvent.amount))
         .filter(
-            PendingCharge.lesson_id == lesson.id,
-            PendingCharge.student_id == student.id,
-            PendingCharge.resolved_at.is_(None),
+            LessonCollectionEvent.lesson_id == lesson.id,
+            LessonCollectionEvent.student_id == student.id,
+            or_(
+                LessonCollectionEvent.id == episode_id,
+                LessonCollectionEvent.episode_id == episode_id,
+            ),
         )
-        .all()
+        .scalar()
+        or ZERO
     )
-    for charge in stale_pending:
-        db.delete(charge)
+    # Always logged, even when nothing had been collected yet (previously_collected
+    # == 0) - its mere presence is what `remaining_pending_expr` uses to mark this
+    # episode's PendingCharge as permanently closed, regardless of amount.
+    db.add(
+        LessonCollectionEvent(
+            student_id=student.id,
+            lesson_id=lesson.id,
+            kind=LessonCollectionEventKind.reversal,
+            amount=-previously_collected,
+            episode_id=episode_id,
+        )
+    )
 
 
 def _sync_lesson_charge(
@@ -251,33 +311,25 @@ def _sync_lesson_charge(
     if student is None:
         return False
 
-    old_deduction = (
-        db.query(Transaction)
-        .filter(
-            Transaction.lesson_id == lesson.id,
-            Transaction.student_id == student_id,
-            Transaction.type == TransactionType.deduction,
-        )
-        .first()
-    )
-    old_pending = (
-        db.query(PendingCharge)
-        .filter(
-            PendingCharge.lesson_id == lesson.id,
-            PendingCharge.student_id == student_id,
-            PendingCharge.resolved_at.is_(None),
-        )
-        .first()
-    )
+    episode_id, was_charged = current_episode(db, lesson.id, student_id)
 
-    was_charged = old_deduction is not None
-    was_pending = old_pending is not None
-
-    if was_pending and not should_charge and not was_charged:
-        db.delete(old_pending)
+    # Summed (not a bare scalar) because this pair can have more than one
+    # historical PendingCharge row (one per past episode) - but by
+    # construction at most the current (still-open) episode's row can ever
+    # have a nonzero remaining, so the sum is exactly that episode's remaining.
+    was_pending = False
+    if episode_id is not None:
+        settled_sq = settled_pending_subquery(db)
+        remaining_expr = remaining_pending_expr(settled_sq)
+        old_pending_remaining = (
+            join_remaining_pending(db.query(func.sum(remaining_expr)), settled_sq)
+            .filter(PendingCharge.lesson_id == lesson.id, PendingCharge.student_id == student_id)
+            .scalar()
+        )
+        was_pending = old_pending_remaining is not None and old_pending_remaining > 0
 
     if was_charged and not should_charge:
-        _reverse_lesson_fee(db, student, lesson, created_by_id, comment_suffix)
+        _reverse_lesson_fee(db, student, lesson, created_by_id, comment_suffix, episode_id)
         return False
 
     if not was_charged and not was_pending and should_charge:
@@ -845,10 +897,10 @@ def update_attendance(
         .first()
     )
 
-    # Lock the student/teacher rows BEFORE reading old_deduction/old_pending below, so a
-    # second concurrent correction request blocks here (on Postgres) until the first one
-    # commits, instead of both requests reading the "not charged yet" state and double-
-    # charging the student.
+    # Lock the student/teacher rows BEFORE reading the current episode state below, so
+    # a second concurrent correction request blocks here (on Postgres) until the first
+    # one commits, instead of both requests reading the "not charged yet" state and
+    # double-charging the student.
     student = lock_user_for_update(db, student_id)
     teacher = lock_user_for_update(db, group.teacher_id)
 

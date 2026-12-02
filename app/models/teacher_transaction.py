@@ -24,3 +24,6 @@ class TeacherTransaction(Base):
     comment = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     reversed_at = Column(DateTime(timezone=True), nullable=True)
+    # The charge_time LessonCollectionEvent of the episode this earning/clawback
+    # belongs to - see PendingCharge.episode_id.
+    episode_id = Column(Integer, ForeignKey("lesson_collection_events.id"), nullable=True, index=True)

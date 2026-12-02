@@ -8,6 +8,7 @@ from app.models.teacher_transaction import TeacherTransaction, TeacherTransactio
 from app.models.lesson import Lesson, LessonStatus
 from app.models.attendance import Attendance, AttendanceStatus
 from app.models.pending_charge import PendingCharge
+from app.models.lesson_collection_event import LessonCollectionEvent, LessonCollectionEventKind
 from app.models.app_state import AppState
 from app.models.idempotency_key import IdempotencyKey
 from app.models.audit_log import AuditLog
@@ -30,6 +31,8 @@ __all__ = [
     "Attendance",
     "AttendanceStatus",
     "PendingCharge",
+    "LessonCollectionEvent",
+    "LessonCollectionEventKind",
     "AppState",
     "IdempotencyKey",
     "AuditLog",

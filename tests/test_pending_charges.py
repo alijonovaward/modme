@@ -163,13 +163,9 @@ def test_cancelling_after_full_settlement_claws_back_all_teacher_earnings(
     # Deposit fully settles the pending charge, paying the remaining 12,000 to the teacher
     assert _balance(db_session, student["id"]) == 0.0
     assert _balance(db_session, teacher["id"]) == 20000.0
-    db_session.expire_all()
-    assert (
-        db_session.query(PendingCharge)
-        .filter(PendingCharge.lesson_id == lesson["id"], PendingCharge.resolved_at.is_(None))
-        .first()
-        is None
-    )
+    resp = client.get(f"/api/v1/students/{student['id']}/pending-charges", headers=admin_headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == []
 
     resp = client.put(
         f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",

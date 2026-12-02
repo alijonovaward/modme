@@ -19,6 +19,7 @@ REQUIRED_COLUMNS = {
         "student_id": "INTEGER",
         "created_by_id": "INTEGER",
         "reversed_at": "TIMESTAMP",
+        "episode_id": "INTEGER",
     },
     "group_students": {
         "status_reason": "VARCHAR",
@@ -42,6 +43,12 @@ REQUIRED_COLUMNS = {
         "start_time": "TIME",
         "end_time": "TIME",
         "reminder_sent": "BOOLEAN",
+    },
+    "lesson_collection_events": {
+        "episode_id": "INTEGER",
+    },
+    "pending_charges": {
+        "episode_id": "INTEGER",
     },
 }
 

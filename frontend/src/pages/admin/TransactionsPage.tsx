@@ -112,7 +112,7 @@ export function TransactionsPage() {
   const [selectedTeacherTx, setSelectedTeacherTx] = useState<TeacherTransactionGlobalListItem | null>(null);
   const [studentPage, setStudentPage] = useState(1);
   const [studentTotal, setStudentTotal] = useState(0);
-  const [studentSums, setStudentSums] = useState({ deposits: 0, deductions: 0, pending: 0 });
+  const [studentSums, setStudentSums] = useState({ deposits: 0, pending: 0, collected: 0 });
 
   const [teacherPage, setTeacherPage] = useState(1);
   const [teacherTotal, setTeacherTotal] = useState(0);
@@ -136,8 +136,8 @@ export function TransactionsPage() {
       setStudentTotal(data.total);
       setStudentSums({
         deposits: data.total_deposits,
-        deductions: data.total_deductions,
         pending: data.total_pending,
+        collected: data.total_collected,
       });
       setStudentPage(data.page);
     } catch (err) {
@@ -235,9 +235,8 @@ export function TransactionsPage() {
         ).length;
 
   const totalDeposits = studentSums.deposits;
-  const totalDeductions = studentSums.deductions;
   const totalPending = studentSums.pending;
-  const totalCollectedDeductions = totalDeductions - totalPending;
+  const totalCollectedDeductions = studentSums.collected;
   const totalEarnings = teacherSums.earnings;
   const totalPayouts = teacherSums.payouts;
 

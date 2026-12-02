@@ -16,3 +16,7 @@ class PendingCharge(Base):
     teacher_share = Column(Numeric(14, 0), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     resolved_at = Column(DateTime(timezone=True), nullable=True)
+    # The charge_time LessonCollectionEvent that opened the episode this charge
+    # belongs to - lets a lesson+student pair be charged, reversed, and charged
+    # again without the two episodes' settlements/reversals being conflated.
+    episode_id = Column(Integer, ForeignKey("lesson_collection_events.id"), nullable=True, index=True)

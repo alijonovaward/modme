@@ -7,9 +7,15 @@ from sqlalchemy.orm import Session, aliased
 
 from app.core.deps import require_roles
 from app.core.excel import xlsx_response
+from app.core.pending_charges import (
+    join_remaining_pending,
+    remaining_pending_expr,
+    settled_pending_subquery,
+)
 from app.db.session import get_db
 from app.models.group import Group
 from app.models.lesson import Lesson
+from app.models.lesson_collection_event import LessonCollectionEvent
 from app.models.pending_charge import PendingCharge
 from app.models.transaction import Transaction, TransactionType
 from app.models.user import User, UserRole
@@ -59,6 +65,34 @@ def _build_transactions_query(
     return query
 
 
+def _build_collection_events_query(
+    db: Session,
+    current_user: User,
+    student_id: Optional[int],
+    group_id: Optional[int],
+    date_from: Optional[datetime],
+    date_to: Optional[datetime],
+):
+    query = (
+        db.query(LessonCollectionEvent)
+        .outerjoin(Lesson, Lesson.id == LessonCollectionEvent.lesson_id)
+        .outerjoin(Group, Group.id == Lesson.group_id)
+    )
+
+    if current_user.role == UserRole.teacher:
+        query = query.filter(Group.teacher_id == current_user.id)
+
+    if student_id is not None:
+        query = query.filter(LessonCollectionEvent.student_id == student_id)
+    if group_id is not None:
+        query = query.filter(Group.id == group_id)
+    if date_from is not None:
+        query = query.filter(LessonCollectionEvent.created_at >= date_from)
+    if date_to is not None:
+        query = query.filter(LessonCollectionEvent.created_at <= date_to)
+    return query
+
+
 @router.get("", response_model=TransactionListOut)
 def list_transactions(
     student_id: Optional[int] = Query(default=None),
@@ -92,22 +126,51 @@ def list_transactions(
         or 0.0
     )
     # Of total_deductions, how much is still uncollected (student balance couldn't
-    # cover it at charge time) - joins each deduction to its lesson+student's current
-    # unresolved PendingCharge, if any. A manual withdrawal (lesson_id is None) never
-    # matches, so it's correctly never counted as "pending".
+    # cover it at charge time) - joins each deduction to its lesson+student's
+    # PendingCharge, if any, and sums its live derived remaining amount. A manual
+    # withdrawal (lesson_id is None) never matches, so it's correctly never
+    # counted as "pending".
+    settled_sq = settled_pending_subquery(db)
+    remaining_expr = remaining_pending_expr(settled_sq)
     total_pending = (
-        query.filter(Transaction.type == TransactionType.deduction)
-        .join(
-            PendingCharge,
-            and_(
-                PendingCharge.lesson_id == Transaction.lesson_id,
-                PendingCharge.student_id == Transaction.student_id,
-                PendingCharge.resolved_at.is_(None),
+        join_remaining_pending(
+            query.filter(Transaction.type == TransactionType.deduction).join(
+                PendingCharge,
+                and_(
+                    PendingCharge.lesson_id == Transaction.lesson_id,
+                    PendingCharge.student_id == Transaction.student_id,
+                ),
             ),
+            settled_sq,
         )
-        .with_entities(func.sum(PendingCharge.amount))
+        .filter(remaining_expr > 0)
+        .with_entities(func.sum(remaining_expr))
         .scalar()
         or 0.0
+    )
+    # Real cash collected in this window, independent of when the underlying
+    # charge was created - see LessonCollectionEvent for why this can't be
+    # derived from total_deductions/total_pending alone. A manual withdrawal
+    # (lesson_id is None) never goes through the lesson-charging/settlement
+    # code paths that log a LessonCollectionEvent, but it's always fully "real"
+    # money the instant it happens (it's capped at the student's balance, so
+    # there's no pending concept for it) - counted here directly instead.
+    total_manual_withdrawals = abs(
+        float(
+            query.filter(Transaction.type == TransactionType.deduction, Transaction.lesson_id.is_(None))
+            .with_entities(func.sum(Transaction.amount))
+            .scalar()
+            or 0.0
+        )
+    )
+    total_collected = (
+        float(
+            _build_collection_events_query(db, current_user, student_id, group_id, date_from, date_to)
+            .with_entities(func.sum(LessonCollectionEvent.amount))
+            .scalar()
+            or 0.0
+        )
+        + total_manual_withdrawals
     )
 
     rows = (
@@ -142,6 +205,7 @@ def list_transactions(
         total_deposits=total_deposits,
         total_deductions=total_deductions,
         total_pending=total_pending,
+        total_collected=total_collected,
     )
 
 

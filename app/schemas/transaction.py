@@ -94,6 +94,7 @@ class TransactionListOut(BaseModel):
     total_deposits: float
     total_deductions: float
     total_pending: float
+    total_collected: float
 
 
 class TeacherTransactionListOut(BaseModel):

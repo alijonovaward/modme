@@ -17,6 +17,11 @@ from app.core.idempotency import (
     finish_idempotent_request,
 )
 from app.core.money import ZERO, lock_user_for_update, round_som, to_decimal
+from app.core.pending_charges import (
+    join_remaining_pending,
+    remaining_pending_expr,
+    settled_pending_subquery,
+)
 from app.core.security import hash_password
 from app.core.telegram import send_telegram_message
 from app.db.session import get_db
@@ -24,6 +29,7 @@ from app.models.attendance import Attendance, AttendanceStatus
 from app.models.group import Group
 from app.models.group_student import GroupStudent, GroupStudentStatus
 from app.models.lesson import Lesson, LessonStatus
+from app.models.lesson_collection_event import LessonCollectionEvent, LessonCollectionEventKind
 from app.models.pending_charge import PendingCharge
 from app.models.subject import Subject
 from app.models.teacher_transaction import TeacherTransaction, TeacherTransactionType
@@ -336,25 +342,34 @@ def restore_student(
 
 
 def _settle_pending_charges(db: Session, student: User, deposit_amount) -> list[PendingCharge]:
+    """Pays down a student's oldest outstanding PendingCharge rows (FIFO) with
+    this deposit. PendingCharge itself is never mutated - this only ever adds
+    `settlement` events; `remaining_pending_expr` derives what's still owed."""
     deposit_amount = to_decimal(deposit_amount)
     if deposit_amount <= 0:
         return []
 
+    settled_sq = settled_pending_subquery(db)
+    remaining_expr = remaining_pending_expr(settled_sq)
     pending = (
-        db.query(PendingCharge)
-        .filter(PendingCharge.student_id == student.id, PendingCharge.resolved_at.is_(None))
+        join_remaining_pending(
+            db.query(PendingCharge, remaining_expr.label("remaining")), settled_sq
+        )
+        .filter(PendingCharge.student_id == student.id)
+        .filter(remaining_expr > 0)
         .order_by(PendingCharge.created_at.asc())
-        .with_for_update()
+        .with_for_update(of=PendingCharge)
         .all()
     )
     settled: list[PendingCharge] = []
     remaining_deposit = deposit_amount
 
-    for charge in pending:
+    for charge, remaining in pending:
         if remaining_deposit <= 0:
             break
 
-        pay_amount = min(remaining_deposit, charge.amount)
+        remaining = to_decimal(remaining)
+        pay_amount = min(remaining_deposit, remaining)
 
         if charge.amount > 0 and charge.teacher_share > 0:
             teacher_pay_share = round_som(charge.teacher_share * (pay_amount / charge.amount))
@@ -372,17 +387,23 @@ def _settle_pending_charges(db: Session, student: User, deposit_amount) -> list[
                     amount=teacher_pay_share,
                     type=TeacherTransactionType.lesson_earning,
                     comment=f"Qarz dars uchun qisman to'lov tushdi ({pay_amount:,.0f} so'm)",
+                    episode_id=charge.episode_id,
                 )
             )
 
-        charge.amount -= pay_amount
-        charge.teacher_share -= teacher_pay_share
         remaining_deposit -= pay_amount
 
-        if charge.amount <= 0:
-            charge.amount = ZERO
-            charge.teacher_share = ZERO
-            charge.resolved_at = datetime.now(timezone.utc)
+        db.add(
+            LessonCollectionEvent(
+                student_id=student.id,
+                lesson_id=charge.lesson_id,
+                kind=LessonCollectionEventKind.settlement,
+                amount=pay_amount,
+                episode_id=charge.episode_id,
+            )
+        )
+
+        if remaining - pay_amount <= 0:
             settled.append(charge)
 
     return settled
@@ -623,13 +644,19 @@ def get_student_pending_charges(
     student = _get_student_or_404(db, student_id)
     _require_own_history_or_staff(current_user, student)
 
+    settled_sq = settled_pending_subquery(db)
+    remaining_expr = remaining_pending_expr(settled_sq)
     rows = (
-        db.query(PendingCharge, Lesson, Group, Subject, User)
+        join_remaining_pending(
+            db.query(PendingCharge, remaining_expr.label("remaining"), Lesson, Group, Subject, User),
+            settled_sq,
+        )
         .join(Lesson, Lesson.id == PendingCharge.lesson_id)
         .join(Group, Group.id == Lesson.group_id)
         .join(Subject, Subject.id == Group.subject_id)
         .join(User, User.id == PendingCharge.teacher_id)
-        .filter(PendingCharge.student_id == student.id, PendingCharge.resolved_at.is_(None))
+        .filter(PendingCharge.student_id == student.id)
+        .filter(remaining_expr > 0)
         .order_by(PendingCharge.created_at.asc())
         .all()
     )
@@ -642,11 +669,11 @@ def get_student_pending_charges(
             subject_name=subject.name,
             teacher_name=teacher.full_name,
             lesson_date=lesson.lesson_date,
-            amount=charge.amount,
-            original_amount=getattr(charge, "original_amount", None) or charge.amount,
+            amount=remaining,
+            original_amount=charge.amount,
             created_at=charge.created_at,
         )
-        for charge, lesson, group, subject, teacher in rows
+        for charge, remaining, lesson, group, subject, teacher in rows
     ]
 
 

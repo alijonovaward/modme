@@ -14,7 +14,12 @@ from app.core.idempotency import (
     begin_idempotent_request,
     finish_idempotent_request,
 )
-from app.core.money import lock_user_for_update, round_som
+from app.core.money import ZERO, lock_user_for_update, round_som, to_decimal
+from app.core.pending_charges import (
+    join_remaining_pending,
+    remaining_pending_expr,
+    settled_pending_subquery,
+)
 from app.core.telegram import send_telegram_message
 from app.db.session import get_db
 from app.models.attendance import Attendance, AttendanceStatus
@@ -117,13 +122,22 @@ def get_teacher_finance_by_id(
 
 
 def _pending_commission_for(db: Session, teacher_id: int) -> TeacherPendingCommissionOut:
+    settled_sq = settled_pending_subquery(db)
+    remaining_expr = remaining_pending_expr(settled_sq)
     rows = (
-        db.query(PendingCharge)
-        .filter(PendingCharge.teacher_id == teacher_id, PendingCharge.resolved_at.is_(None))
+        join_remaining_pending(
+            db.query(PendingCharge, remaining_expr.label("remaining")), settled_sq
+        )
+        .filter(PendingCharge.teacher_id == teacher_id)
+        .filter(remaining_expr > 0)
         .all()
     )
+    total_amount = ZERO
+    for charge, remaining in rows:
+        if charge.amount > 0:
+            total_amount += round_som(charge.teacher_share * (to_decimal(remaining) / charge.amount))
     return TeacherPendingCommissionOut(
-        total_amount=sum(c.teacher_share for c in rows),
+        total_amount=float(total_amount),
         charge_count=len(rows),
     )
 
