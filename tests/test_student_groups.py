@@ -58,6 +58,55 @@ def test_student_groups_lists_enrollment_with_attendance_and_spend(
     assert row["total_spent"] == 40000.0
 
 
+def test_total_spent_nets_out_a_fully_reversed_charge(
+    client, superadmin_headers, admin_headers
+):
+    teacher = make_staff(client, superadmin_headers, role="teacher", phone="+998900700013")
+    subject = make_subject(client, admin_headers, "Student-Groups-Reversal")
+    group = make_group(
+        client, admin_headers, subject_id=subject["id"], teacher_id=teacher["id"], lesson_price=33000
+    )
+    student = make_student(client, admin_headers, phone="+998900700014")
+    client.post(
+        f"/api/v1/students/{student['id']}/deposit",
+        headers=admin_headers,
+        json={"amount": 100000},
+    )
+    add_student_to_group(client, admin_headers, group_id=group["id"], student_id=student["id"])
+    lesson = make_lesson(client, admin_headers, group_id=group["id"], lesson_date="2026-10-09")
+
+    teacher_headers_login = client.post(
+        "/api/v1/auth/login", data={"username": teacher["phone"], "password": "pass123"}
+    )
+    teacher_headers = {"Authorization": f"Bearer {teacher_headers_login.json()['access_token']}"}
+
+    client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={
+            "records": [
+                {"student_id": student["id"], "status": "present", "correct_count": 5, "total_count": 5}
+            ]
+        },
+    )
+
+    resp = client.get(f"/api/v1/students/{student['id']}/groups", headers=admin_headers)
+    assert resp.json()[0]["total_spent"] == 33000.0
+
+    # Correcting the attendance to "excused" fully reverses the charge (refunds
+    # the student, claws back the teacher) - this lesson's fee is no longer
+    # actually spent.
+    client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "excused"},
+    )
+
+    resp = client.get(f"/api/v1/students/{student['id']}/groups", headers=admin_headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()[0]["total_spent"] == 0.0
+
+
 def test_student_groups_empty_when_not_enrolled(client, admin_headers):
     student = make_student(client, admin_headers, phone="+998900700003")
 

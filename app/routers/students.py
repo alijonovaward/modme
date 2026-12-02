@@ -607,7 +607,7 @@ def get_student_groups(
         total_marked = present + excused + unexcused
         attendance_rate = round(present / total_marked * 100, 1) if total_marked else 0.0
 
-        total_spent = abs(
+        total_deducted = abs(
             db.query(func.sum(Transaction.amount))
             .join(Lesson, Lesson.id == Transaction.lesson_id)
             .filter(
@@ -616,8 +616,25 @@ def get_student_groups(
                 Lesson.group_id == group.id,
             )
             .scalar()
-            or 0.0
+            or ZERO
         )
+        # An attendance correction that reverses an already-charged lesson never
+        # edits that old deduction - it posts an offsetting deposit tied to the
+        # same lesson instead (see _reverse_lesson_fee). A plain balance top-up
+        # never has lesson_id set, so this only ever nets out those refunds.
+        total_refunded = (
+            db.query(func.sum(Transaction.amount))
+            .join(Lesson, Lesson.id == Transaction.lesson_id)
+            .filter(
+                Transaction.student_id == student.id,
+                Transaction.type == TransactionType.deposit,
+                Transaction.lesson_id.isnot(None),
+                Lesson.group_id == group.id,
+            )
+            .scalar()
+            or ZERO
+        )
+        total_spent = float(to_decimal(total_deducted) - to_decimal(total_refunded))
 
         results.append(
             StudentGroupStatsOut(
