@@ -1,6 +1,6 @@
 import enum
 
-from sqlalchemy import Column, Integer, ForeignKey, Enum, Date, Time, UniqueConstraint
+from sqlalchemy import Boolean, Column, Integer, ForeignKey, Enum, Date, Time, UniqueConstraint
 
 from app.db.session import Base
 
@@ -22,3 +22,4 @@ class Lesson(Base):
     start_time = Column(Time, nullable=True)
     end_time = Column(Time, nullable=True)
     status = Column(Enum(LessonStatus), default=LessonStatus.planned, nullable=False)
+    reminder_sent = Column(Boolean, nullable=False, default=False)

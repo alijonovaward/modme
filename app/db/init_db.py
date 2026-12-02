@@ -41,6 +41,7 @@ REQUIRED_COLUMNS = {
     "lessons": {
         "start_time": "TIME",
         "end_time": "TIME",
+        "reminder_sent": "BOOLEAN",
     },
 }
 
@@ -211,6 +212,10 @@ def _run_migrations() -> None:
     if "attendances" in existing_tables:
         with engine.begin() as conn:
             conn.execute(text("UPDATE attendances SET is_trial = FALSE WHERE is_trial IS NULL"))
+
+    if "lessons" in existing_tables:
+        with engine.begin() as conn:
+            conn.execute(text("UPDATE lessons SET reminder_sent = FALSE WHERE reminder_sent IS NULL"))
 
     for table_name, columns in REQUIRED_INDEXES.items():
         if table_name not in existing_tables:

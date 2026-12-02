@@ -1,8 +1,10 @@
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.core.lesson_reminders import upcoming_lesson_reminder_loop
 from app.db.init_db import init_db
 from app.routers import (
     admin,
@@ -21,7 +23,11 @@ from app.routers import (
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
-    yield
+    reminder_task = asyncio.create_task(upcoming_lesson_reminder_loop())
+    try:
+        yield
+    finally:
+        reminder_task.cancel()
 
 
 app = FastAPI(title="Nova - O'quv Markazi CRM", lifespan=lifespan)
