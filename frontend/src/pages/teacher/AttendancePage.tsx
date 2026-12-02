@@ -209,7 +209,7 @@ export function AttendancePage() {
           </h1>
           {isEditMode && (
             <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
-              Ushbu dars uchun davomat belgilangan. 24 soat ichida tuzatish kiritishingiz mumkin.
+              Ushbu dars uchun davomat belgilangan. 7 kun ichida tuzatish kiritishingiz mumkin.
             </p>
           )}
         </div>

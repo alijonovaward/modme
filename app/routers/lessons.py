@@ -32,7 +32,7 @@ from app.schemas.attendance import (
 )
 from app.schemas.lesson import LessonCreate, LessonListItemOut, LessonListOut, LessonOut
 
-ATTENDANCE_EDIT_WINDOW = timedelta(hours=24)
+ATTENDANCE_EDIT_WINDOW = timedelta(days=7)
 
 ATTENDANCE_STATUS_LABELS = {
     AttendanceStatus.present: "keldi",
@@ -682,6 +682,10 @@ def mark_attendance(
         raise HTTPException(status_code=404, detail="Guruh topilmadi")
     if group.teacher_id != current_user.id:
         raise HTTPException(status_code=403, detail="Bu guruh sizga biriktirilmagan")
+    if lesson.lesson_date > date.today():
+        raise HTTPException(
+            status_code=403, detail="Bu dars hali bo'lib o'tmagan, davomatni oldindan belgilab bo'lmaydi"
+        )
 
     teacher_user = lock_user_for_update(db, group.teacher_id)
     teacher_percentage = (
@@ -827,7 +831,7 @@ def update_attendance(
     if created_at is None or datetime.now(timezone.utc) - created_at > ATTENDANCE_EDIT_WINDOW:
         raise HTTPException(
             status_code=403,
-            detail="Davomat belgilangandan 24 soat o'tdi, endi uni tuzatib bo'lmaydi",
+            detail="Davomat belgilangandan 7 kun o'tdi, endi uni tuzatib bo'lmaydi",
         )
 
     if payload.status != AttendanceStatus.present and payload.total_count is not None:

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from app.models.attendance import Attendance
 from app.models.group_student import GroupStudent, GroupStudentStatus
@@ -213,7 +213,9 @@ def test_frozen_group_stops_charging_a_lesson_created_before_the_freeze(
     assert _balance(db_session, teacher["id"]) == teacher_balance_before
 
 
-def test_teacher_blocked_after_24h_but_admin_can_still_correct(client, superadmin_headers, admin_headers, db_session):
+def test_teacher_blocked_after_7_days_but_can_still_correct_within_window(
+    client, superadmin_headers, admin_headers, db_session
+):
     teacher, group, lesson, students, teacher_headers = _setup_lesson_with_attendance(
         client, superadmin_headers, admin_headers, teacher_phone="+998900500009", student_phones=["+998900500010"]
     )
@@ -231,13 +233,62 @@ def test_teacher_blocked_after_24h_but_admin_can_still_correct(client, superadmi
         .filter(Attendance.lesson_id == lesson["id"], Attendance.student_id == student["id"])
         .first()
     )
-    attendance.created_at = datetime.now(timezone.utc) - timedelta(hours=25)
+
+    attendance.created_at = datetime.now(timezone.utc) - timedelta(days=6, hours=23)
     db_session.commit()
 
     resp = client.put(
         f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
         headers=teacher_headers,
         json={"status": "excused"},
+    )
+    assert resp.status_code == 200, resp.text
+
+    attendance.created_at = datetime.now(timezone.utc) - timedelta(days=7, hours=1)
+    db_session.commit()
+
+    resp = client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "present", "correct_count": 5, "total_count": 5},
+    )
+    assert resp.status_code == 403, resp.text
+
+
+def test_teacher_can_mark_attendance_for_an_old_unmarked_lesson(
+    client, superadmin_headers, admin_headers, db_session
+):
+    """A lesson that was never marked stays markable no matter how much time has
+    passed since its lesson_date - only the 7-day EDIT window (counted from when
+    attendance was first marked) is time-limited, not the initial marking."""
+    teacher, group, lesson, students, teacher_headers = _setup_lesson_with_attendance(
+        client, superadmin_headers, admin_headers, teacher_phone="+998900500013", student_phones=["+998900500014"]
+    )
+    student = students[0]
+
+    resp = client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present", "correct_count": 5, "total_count": 5}]},
+    )
+    assert resp.status_code == 201, resp.text
+
+
+def test_teacher_cannot_mark_attendance_for_a_future_lesson(
+    client, superadmin_headers, admin_headers, db_session
+):
+    teacher, group, lesson, students, teacher_headers = _setup_lesson_with_attendance(
+        client, superadmin_headers, admin_headers, teacher_phone="+998900500015", student_phones=["+998900500016"]
+    )
+    student = students[0]
+
+    future_date = (date.today() + timedelta(days=1)).isoformat()
+    future_lesson = make_lesson(client, admin_headers, group_id=group["id"], lesson_date=future_date)
+
+    resp = client.post(
+        f"/api/v1/lessons/{future_lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present"}]},
     )
     assert resp.status_code == 403, resp.text
 
