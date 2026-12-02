@@ -36,14 +36,25 @@ def check_upcoming_lessons(db: Session) -> None:
         remaining = datetime.combine(lesson.lesson_date, lesson.start_time) - now
         if not (UPCOMING_LESSON_REMINDER_MIN_LEAD <= remaining < UPCOMING_LESSON_REMINDER_MAX_LEAD):
             continue
+
+        # Atomically claim this lesson before sending anything - if another worker
+        # already flipped reminder_sent first, this UPDATE matches 0 rows and we
+        # skip, instead of both workers reading "not sent yet" and double-sending.
+        claimed = (
+            db.query(Lesson)
+            .filter(Lesson.id == lesson.id, Lesson.reminder_sent.isnot(True))
+            .update({"reminder_sent": True}, synchronize_session=False)
+        )
+        db.commit()
+        if not claimed:
+            continue
+
         if teacher.telegram_chat_id:
             send_telegram_message(
                 teacher.telegram_chat_id,
                 f"⏰ {group.name} guruhi darsi {lesson.start_time.strftime('%H:%M')}da "
                 "boshlanadi — 10 daqiqa qoldi.",
             )
-        lesson.reminder_sent = True
-    db.commit()
 
 
 def _run_upcoming_lessons_check() -> None:
