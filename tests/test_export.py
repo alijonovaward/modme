@@ -1,7 +1,9 @@
+from datetime import datetime, timezone
 from io import BytesIO
 
 from openpyxl import load_workbook
 
+from app.core.excel import xlsx_response
 from tests.conftest import make_group, make_staff, make_student, make_subject
 
 XLSX_CONTENT_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -15,6 +17,18 @@ def _assert_xlsx(response, expected_header_row: list[str]):
     sheet = workbook.active
     header_row = [cell.value for cell in next(sheet.iter_rows(min_row=1, max_row=1))]
     assert header_row == expected_header_row
+
+
+def test_xlsx_response_strips_timezone_from_datetime_cells():
+    # openpyxl raises outright on a tz-aware datetime cell. Our DateTime(timezone=True)
+    # columns come back tz-aware from Postgres (prod/local) but naive from SQLite
+    # (every other test here), so only this direct, backend-independent check
+    # catches a regression here.
+    tz_aware = datetime(2026, 12, 2, 10, 0, tzinfo=timezone.utc)
+    resp = xlsx_response("test.xlsx", ["Sana"], [[tz_aware]])
+    workbook = load_workbook(BytesIO(resp.body))
+    cell_value = workbook.active["A2"].value
+    assert cell_value == tz_aware.replace(tzinfo=None)
 
 
 def test_export_students(client, admin_headers):
