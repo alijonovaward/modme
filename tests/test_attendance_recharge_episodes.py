@@ -1,5 +1,6 @@
 from app.models.lesson_collection_event import LessonCollectionEvent
 from app.models.pending_charge import PendingCharge
+from app.models.teacher_transaction import TeacherTransaction
 from app.models.user import User
 from tests.conftest import add_student_to_group, auth_headers, login, make_group, make_lesson, make_staff, make_student, make_subject
 
@@ -180,6 +181,73 @@ def test_legacy_pending_charge_with_no_ledger_rows_is_still_reversible(
     resp = client.get(f"/api/v1/students/{student['id']}/pending-charges", headers=admin_headers)
     assert resp.status_code == 200, resp.text
     assert resp.json() == []
+
+
+def test_reversing_a_new_episode_does_not_re_claw_back_an_already_reversed_legacy_one(
+    client, superadmin_headers, admin_headers, db_session
+):
+    """A pair that had a pre-ledger legacy charge (episode_id NULL), already
+    reversed once, and was later recharged into a brand new tracked episode,
+    must have a reversal of that NEW episode claw back only ITS earnings -
+    not the legacy episode's too. Once a pair has a newer episode, its
+    legacy one was necessarily reversed already (recharging only happens
+    after a reversal closes the previous charge), so re-matching it is
+    always wrong, never a legitimate second claim on the same money."""
+    teacher, group, student, lesson, teacher_headers = _setup(
+        client, superadmin_headers, admin_headers, deposit=500000
+    )
+
+    # Charge + instant full collection (balance covers it) - this student
+    # has enough balance, so no PendingCharge is involved at all.
+    client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present"}]},
+    )
+    assert _balance(db_session, student["id"]) == 450000.0
+    assert _balance(db_session, teacher["id"]) == 20000.0
+
+    # Simulate pre-ledger legacy data: no charge_time event, and the earning
+    # it produced has no episode_id either (both added by a migration that
+    # never had a chance to populate them for rows this old).
+    db_session.query(TeacherTransaction).filter(
+        TeacherTransaction.lesson_id == lesson["id"], TeacherTransaction.student_id == student["id"]
+    ).update({"episode_id": None})
+    db_session.query(LessonCollectionEvent).filter(
+        LessonCollectionEvent.lesson_id == lesson["id"], LessonCollectionEvent.student_id == student["id"]
+    ).delete()
+    db_session.commit()
+
+    # Reversing this legacy charge claws it back correctly (episode_id=None
+    # on both sides).
+    client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "excused"},
+    )
+    assert _balance(db_session, student["id"]) == 500000.0
+    assert _balance(db_session, teacher["id"]) == 0.0
+
+    # Recharge - a brand new, tracked episode (balance still covers it in
+    # full).
+    client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "unexcused"},
+    )
+    assert _balance(db_session, student["id"]) == 450000.0
+    assert _balance(db_session, teacher["id"]) == 20000.0
+
+    # Reversing THIS new episode must claw back only its own 20000 - not the
+    # legacy episode's 20000 a second time.
+    resp = client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "excused"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert _balance(db_session, student["id"]) == 500000.0
+    assert _balance(db_session, teacher["id"]) == 0.0
 
 
 def test_reversing_a_charge_sweeps_its_own_refund_into_its_own_still_open_remainder(

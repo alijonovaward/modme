@@ -236,20 +236,27 @@ def _reverse_lesson_fee(
         # to) stay stuck showing as unpaid.
         _settle_pending_charges(db, student, refund_amount)
 
+    # episode_id IS NULL only ever means "this pair's one-and-only
+    # pre-episode-tracking legacy charge" - which is exactly what
+    # episode_id being None here itself means (current_episode() only
+    # returns None when this pair has no charge_time event at all). A later,
+    # tracked episode's earnings must never fall back to that NULL group:
+    # once a pair has a newer episode, its legacy one was necessarily
+    # reversed already (recharging only happens after a reversal closes the
+    # previous charge) - re-matching it here would claw back money a prior
+    # reversal already took back.
+    episode_filter = (
+        TeacherTransaction.episode_id.is_(None)
+        if episode_id is None
+        else TeacherTransaction.episode_id == episode_id
+    )
     earnings = (
         db.query(TeacherTransaction)
         .filter(
             TeacherTransaction.lesson_id == lesson.id,
             TeacherTransaction.student_id == student.id,
             TeacherTransaction.type == TeacherTransactionType.lesson_earning,
-        )
-        # episode_id IS NULL matches pre-episode-tracking legacy rows, which
-        # only ever had a single episode per pair.
-        .filter(
-            or_(
-                TeacherTransaction.episode_id == episode_id,
-                TeacherTransaction.episode_id.is_(None),
-            )
+            episode_filter,
         )
         .all()
     )
