@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   getStatsOverview,
   listGroups,
@@ -23,6 +23,26 @@ import { Layout } from "../../components/Layout";
 
 function formatSom(amount: number): string {
   return `${amount.toLocaleString("uz-UZ")} so'm`;
+}
+
+function StatSection({
+  title,
+  description,
+  children,
+}: {
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="rounded-2xl border border-slate-200/80 bg-slate-50/60 p-4 dark:border-slate-800 dark:bg-slate-900/40">
+      <div className="mb-3">
+        <h3 className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100">{title}</h3>
+        <p className="text-xs text-slate-500 dark:text-slate-400">{description}</p>
+      </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">{children}</div>
+    </div>
+  );
 }
 
 const DEFAULT_FILTERS = {
@@ -135,45 +155,51 @@ export function StatsPage() {
         {isLoading || !stats ? (
           <p className="text-sm text-slate-500 dark:text-slate-400">Yuklanmoqda...</p>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <StatTile
-              label="O'quvchilarning real balansi"
-              value={formatSom(stats.total_student_balance)}
-              color="indigo"
-              isPrivate={isPrivate}
-            />
-            <StatTile
-              label="O'quvchilardan kutilayotgan qarzlar"
-              value={formatSom(stats.total_student_pending)}
-              color="amber"
-              isPrivate={isPrivate}
-            />
-            <div className="hidden lg:block" />
-            <StatTile
-              label="O'qituvchilarning joriy balansi"
-              value={formatSom(stats.total_teacher_balance)}
-              color="indigo"
-              isPrivate={isPrivate}
-            />
-            <StatTile
-              label="O'qituvchilar kutayotgan komissiya"
-              value={formatSom(stats.total_teacher_pending)}
-              color="amber"
-              isPrivate={isPrivate}
-            />
-            <div className="hidden lg:block" />
-            <StatTile
-              label="Markazda real qolgan pul"
-              value={formatSom(stats.total_center_revenue)}
-              color="violet"
-              isPrivate={isPrivate}
-            />
-            <StatTile
-              label="Markaz kutilayotgan ulushi"
-              value={formatSom(stats.total_center_pending)}
-              color="amber"
-              isPrivate={isPrivate}
-            />
+          <div className="space-y-6">
+            <StatSection title="Markaz" description="Real to'plangan foyda va hali kutilayotgan ulush">
+              <StatTile
+                label="Markazda real qolgan pul"
+                value={formatSom(stats.total_center_revenue)}
+                color="violet"
+                isPrivate={isPrivate}
+              />
+              <StatTile
+                label="Markaz kutilayotgan ulushi"
+                value={formatSom(stats.total_center_pending)}
+                color="amber"
+                isPrivate={isPrivate}
+              />
+            </StatSection>
+
+            <StatSection title="O'quvchilar" description="Joriy real balans va hali to'lanmagan qarzlar">
+              <StatTile
+                label="Real balansi"
+                value={formatSom(stats.total_student_balance)}
+                color="indigo"
+                isPrivate={isPrivate}
+              />
+              <StatTile
+                label="Kutilayotgan qarzlar"
+                value={formatSom(stats.total_student_pending)}
+                color="amber"
+                isPrivate={isPrivate}
+              />
+            </StatSection>
+
+            <StatSection title="O'qituvchilar" description="Joriy balans va hali kutilayotgan komissiya">
+              <StatTile
+                label="Joriy balansi"
+                value={formatSom(stats.total_teacher_balance)}
+                color="indigo"
+                isPrivate={isPrivate}
+              />
+              <StatTile
+                label="Kutayotgan komissiya"
+                value={formatSom(stats.total_teacher_pending)}
+                color="amber"
+                isPrivate={isPrivate}
+              />
+            </StatSection>
           </div>
         )}
       </Card>
