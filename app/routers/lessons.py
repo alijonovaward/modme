@@ -41,6 +41,19 @@ from app.schemas.lesson import LessonCreate, LessonListItemOut, LessonListOut, L
 
 ATTENDANCE_EDIT_WINDOW = timedelta(days=7)
 
+
+def _enforce_attendance_edit_window(created_at: Optional[datetime]) -> None:
+    """Shared by both the bulk (POST) and single-student (PUT) attendance
+    endpoints, so a correction can't bypass the 7-day window just by going
+    through whichever endpoint doesn't check it."""
+    if created_at is not None and created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    if created_at is None or datetime.now(timezone.utc) - created_at > ATTENDANCE_EDIT_WINDOW:
+        raise HTTPException(
+            status_code=403,
+            detail="Davomat belgilangandan 7 kun o'tdi, endi uni tuzatib bo'lmaydi",
+        )
+
 ATTENDANCE_STATUS_LABELS = {
     AttendanceStatus.present: "keldi",
     AttendanceStatus.excused: "sababli qoldirdi",
@@ -293,7 +306,8 @@ def _sync_lesson_charge(
     student: Optional[User],
     teacher: Optional[User],
     teacher_percentage: float,
-    should_charge: bool,
+    status_implies_charge: bool,
+    membership_active: bool,
     created_by_id: int,
     comment_suffix: str,
 ) -> bool:
@@ -303,13 +317,25 @@ def _sync_lesson_charge(
     already-charged lesson with a different status always produces new offsetting
     transactions, so the ledger can never silently drift out of sync with the
     displayed attendance status. A no-op when the existing charge state already
-    matches should_charge (e.g. a same-status resubmit, or present<->unexcused).
+    matches (e.g. a same-status resubmit, or present<->unexcused).
+
+    `status_implies_charge` (this attendance row's own status/is_trial - a
+    present/unexcused non-trial status) is what drives reversing an
+    ALREADY-charged episode, so an explicit attendance correction is always
+    honored regardless of anything else. `membership_active` (the student's
+    CURRENT, live group/membership status) only gates whether a NEW charge may
+    be applied - it must never retroactively reverse money already
+    legitimately collected for a lesson just because the student later
+    dropped out or the group was later frozen; re-saving/resubmitting that old
+    attendance (same status, membership now inactive) must stay a no-op.
 
     Returns True if the student still has an uncollected (pending) portion of the
     fee after this call.
     """
     if student is None:
         return False
+
+    should_charge = status_implies_charge and membership_active
 
     episode_id, was_charged = current_episode(db, lesson.id, student_id)
 
@@ -327,7 +353,7 @@ def _sync_lesson_charge(
     )
     was_pending = old_pending_remaining is not None and old_pending_remaining > 0
 
-    if was_charged and not should_charge:
+    if was_charged and not status_implies_charge:
         _reverse_lesson_fee(db, student, lesson, created_by_id, comment_suffix, episode_id)
         return False
 
@@ -765,16 +791,18 @@ def mark_attendance(
                 status_code=400, detail="Test natijasi faqat kelgan o'quvchiga kiritiladi"
             )
 
-        # Only an `active` membership in an `active` group gets charged - `frozen`
-        # (billing paused) and `dropped` (no longer enrolled) must both skip it, not
-        # just frozen, and a group frozen/archived after this lesson was already
-        # created must stop billing too, not just block new lessons/enrollments.
-        should_charge = (
+        # status_implies_charge drives reversing an already-charged lesson -
+        # membership_active (frozen (billing paused) / dropped (no longer
+        # enrolled) group or membership) only gates a NEW charge, never an
+        # already-collected one (see _sync_lesson_charge).
+        status_implies_charge = (
             item.status in (AttendanceStatus.present, AttendanceStatus.unexcused)
-            and group.status == GroupStatus.active
-            and group_student.status == GroupStudentStatus.active
             and not item.is_trial
         )
+        membership_active = (
+            group.status == GroupStatus.active and group_student.status == GroupStudentStatus.active
+        )
+        should_charge = status_implies_charge and membership_active
 
         # Lock the student row BEFORE reading/writing any ledger rows below, so a
         # concurrent resubmit for the same student+lesson serializes here instead of
@@ -791,6 +819,10 @@ def mark_attendance(
         )
 
         if existing_att is not None:
+            # Same 7-day correction window as the single-student PUT endpoint -
+            # otherwise it's trivially bypassed by resubmitting via this bulk
+            # endpoint instead.
+            _enforce_attendance_edit_window(existing_att.created_at)
             existing_att.status = item.status
             existing_att.correct_count = item.correct_count
             existing_att.total_count = item.total_count
@@ -821,7 +853,8 @@ def mark_attendance(
             student,
             teacher_user,
             teacher_percentage,
-            should_charge,
+            status_implies_charge,
+            membership_active,
             current_user.id,
             f"{group.name}, {lesson.lesson_date}",
         )
@@ -876,14 +909,7 @@ def update_attendance(
     if attendance is None:
         raise HTTPException(status_code=404, detail="Bu o'quvchi uchun davomat topilmadi")
 
-    created_at = attendance.created_at
-    if created_at is not None and created_at.tzinfo is None:
-        created_at = created_at.replace(tzinfo=timezone.utc)
-    if created_at is None or datetime.now(timezone.utc) - created_at > ATTENDANCE_EDIT_WINDOW:
-        raise HTTPException(
-            status_code=403,
-            detail="Davomat belgilangandan 7 kun o'tdi, endi uni tuzatib bo'lmaydi",
-        )
+    _enforce_attendance_edit_window(attendance.created_at)
 
     if payload.status != AttendanceStatus.present and payload.total_count is not None:
         raise HTTPException(
@@ -903,17 +929,20 @@ def update_attendance(
     student = lock_user_for_update(db, student_id)
     teacher = lock_user_for_update(db, group.teacher_id)
 
-    # Only an `active` membership in an `active` group gets charged - `frozen`
-    # (billing paused) and `dropped` (no longer enrolled) must both skip it, not
-    # just frozen, and a group frozen/archived after this lesson was already
-    # created must stop billing too, not just block new lessons/enrollments.
-    should_charge = (
+    # status_implies_charge drives reversing an already-charged lesson -
+    # membership_active (frozen (billing paused) / dropped (no longer
+    # enrolled) group or membership) only gates a NEW charge, never an
+    # already-collected one (see _sync_lesson_charge).
+    status_implies_charge = (
         payload.status in (AttendanceStatus.present, AttendanceStatus.unexcused)
-        and group.status == GroupStatus.active
-        and group_student is not None
-        and group_student.status == GroupStudentStatus.active
         and not payload.is_trial
     )
+    membership_active = (
+        group.status == GroupStatus.active
+        and group_student is not None
+        and group_student.status == GroupStudentStatus.active
+    )
+    should_charge = status_implies_charge and membership_active
     teacher_percentage = (teacher.teacher_percentage or 0.0) if teacher else 0.0
 
     # Reconciles Transaction/PendingCharge/TeacherTransaction with should_charge via
@@ -926,7 +955,8 @@ def update_attendance(
         student,
         teacher,
         teacher_percentage,
-        should_charge,
+        status_implies_charge,
+        membership_active,
         current_user.id,
         f"davomat tuzatildi, {group.name}, {lesson.lesson_date}",
     )

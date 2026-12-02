@@ -372,6 +372,105 @@ def test_correcting_attendance_after_group_is_reassigned_claws_back_the_original
     assert _balance(db_session, teacher_b["id"]) == 0.0, "the new teacher never earned from this lesson"
 
 
+def test_freezing_student_after_a_lesson_was_charged_does_not_retroactively_refund_it(
+    client, superadmin_headers, admin_headers, db_session
+):
+    """Regression test (audit-reported bug): a lesson legitimately charged while the
+    student was active must NOT get refunded just because the student is frozen or
+    dropped afterwards and the same (unchanged) attendance gets resubmitted/resaved -
+    should_charge's membership check must only gate a NEW charge, never claw back
+    money already collected for a lesson that was actually delivered."""
+    teacher, group, lesson, students, teacher_headers = _setup_lesson_with_attendance(
+        client, superadmin_headers, admin_headers, teacher_phone="+998900500080", student_phones=["+998900500081"]
+    )
+    student = students[0]
+
+    resp = client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present", "correct_count": 5, "total_count": 5}]},
+    )
+    assert resp.status_code == 201, resp.text
+    assert _balance(db_session, student["id"]) == 450000.0
+    assert _balance(db_session, teacher["id"]) == 20000.0
+
+    group_student = (
+        db_session.query(GroupStudent)
+        .filter(GroupStudent.group_id == group["id"], GroupStudent.student_id == student["id"])
+        .first()
+    )
+    group_student.status = GroupStudentStatus.dropped
+    db_session.commit()
+
+    # Resubmitting the SAME status via PUT after the student dropped out must be a
+    # no-op - not a refund.
+    resp = client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "present", "correct_count": 5, "total_count": 5},
+    )
+    assert resp.status_code == 200, resp.text
+    assert _balance(db_session, student["id"]) == 450000.0
+    assert _balance(db_session, teacher["id"]) == 20000.0
+
+    # Same via the bulk POST endpoint too.
+    resp = client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present", "correct_count": 5, "total_count": 5}]},
+    )
+    assert resp.status_code == 201, resp.text
+    assert _balance(db_session, student["id"]) == 450000.0
+    assert _balance(db_session, teacher["id"]) == 20000.0
+
+    # An explicit status change (to excused) must still refund, even though the
+    # membership is inactive - an explicit correction is always honored.
+    resp = client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "excused"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert _balance(db_session, student["id"]) == 500000.0
+    assert _balance(db_session, teacher["id"]) == 0.0
+
+
+def test_bulk_mark_attendance_is_also_blocked_after_7_days(
+    client, superadmin_headers, admin_headers, db_session
+):
+    """Regression test (audit-reported bug): the 7-day edit window was only
+    enforced on PUT, so a correction past the window could trivially bypass it by
+    going through the bulk POST endpoint instead."""
+    teacher, group, lesson, students, teacher_headers = _setup_lesson_with_attendance(
+        client, superadmin_headers, admin_headers, teacher_phone="+998900500082", student_phones=["+998900500083"]
+    )
+    student = students[0]
+
+    resp = client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present", "correct_count": 5, "total_count": 5}]},
+    )
+    assert resp.status_code == 201, resp.text
+
+    attendance = (
+        db_session.query(Attendance)
+        .filter(Attendance.lesson_id == lesson["id"], Attendance.student_id == student["id"])
+        .first()
+    )
+    attendance.created_at = datetime.now(timezone.utc) - timedelta(days=7, hours=1)
+    db_session.commit()
+
+    resp = client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "excused"}]},
+    )
+    assert resp.status_code == 403, resp.text
+    # Still charged - the blocked correction must not have partially applied.
+    assert _balance(db_session, student["id"]) == 450000.0
+
+
 def test_resubmitting_mark_attendance_with_a_different_status_still_reverses_the_charge(
     client, superadmin_headers, admin_headers, db_session
 ):
