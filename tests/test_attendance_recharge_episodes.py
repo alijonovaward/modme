@@ -182,6 +182,80 @@ def test_legacy_pending_charge_with_no_ledger_rows_is_still_reversible(
     assert resp.json() == []
 
 
+def test_reversing_a_charge_sweeps_its_own_refund_into_its_own_still_open_remainder(
+    client, superadmin_headers, admin_headers, db_session
+):
+    """A charge that was only ever PARTIALLY settled (remainder still open)
+    and then reversed must have its refund settle that same remainder too -
+    not just other charges. If `_settle_pending_charges`'s writes aren't
+    flushed before `_reverse_lesson_fee` goes on to query this episode's
+    total earnings (to claw them back) and total collected (to log the
+    reversal), it undercounts both by the self-settled amount, leaving the
+    teacher with a stray leftover balance and overstating real collected."""
+    teacher = make_staff(client, superadmin_headers, role="teacher", phone="+998900900103", teacher_percentage=50)
+    subject = make_subject(client, admin_headers, "Self-Settle-Subject")
+    group_x = make_group(
+        client, admin_headers, name="Self-X", subject_id=subject["id"], teacher_id=teacher["id"], lesson_price=40000
+    )
+    group_y = make_group(
+        client, admin_headers, name="Self-Y", subject_id=subject["id"], teacher_id=teacher["id"], lesson_price=30000
+    )
+    student = make_student(client, admin_headers, phone="+998900900104")
+    add_student_to_group(client, admin_headers, group_id=group_x["id"], student_id=student["id"])
+    add_student_to_group(client, admin_headers, group_id=group_y["id"], student_id=student["id"])
+    lesson_x = make_lesson(client, admin_headers, group_id=group_x["id"], lesson_date="2026-10-09")
+    teacher_headers = auth_headers(login(client, teacher["phone"], "pass123"))
+
+    # Lesson X goes fully to pending (no balance yet).
+    client.post(
+        f"/api/v1/lessons/{lesson_x['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present"}]},
+    )
+    assert _balance(db_session, student["id"]) == -40000.0
+
+    # A deposit only PARTIALLY settles lesson X (20000 of its 40000) -
+    # 20000 stays open.
+    client.post(f"/api/v1/students/{student['id']}/deposit", headers=admin_headers, json={"amount": 20000})
+    assert _balance(db_session, student["id"]) == -20000.0
+    assert _balance(db_session, teacher["id"]) == 10000.0
+
+    # Lesson Y is charged after X's PendingCharge already existed, so it
+    # sorts after X in the settlement FIFO order used below.
+    lesson_y = make_lesson(client, admin_headers, group_id=group_y["id"], lesson_date="2026-10-10")
+    client.post(
+        f"/api/v1/lessons/{lesson_y['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present"}]},
+    )
+    assert _balance(db_session, student["id"]) == -50000.0
+
+    # Lesson X's attendance was a mistake - correcting it to "excused"
+    # refunds its full original 40000. X's own PendingCharge is still open
+    # (20000 remaining) at this instant, and sorts first in FIFO order, so
+    # the refund's sweep settles X's own remainder (20000, +10000 to the
+    # teacher) before reaching Y's (20000 of Y's 30000, +10000 more).
+    # X must then be clawed back for its FULL 20000 (the original partial
+    # settlement plus this same-request self-settle), not just the former.
+    resp = client.put(
+        f"/api/v1/lessons/{lesson_x['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "excused"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert _balance(db_session, student["id"]) == -10000.0
+    # X fully reversed (teacher holds nothing for it) + Y's 20000 collected
+    # so far at 50% = 10000. A stray +10000 here would mean X's clawback
+    # missed the self-settled half of what it owed back.
+    assert _balance(db_session, teacher["id"]) == 10000.0
+
+    resp = client.get(f"/api/v1/students/{student['id']}/pending-charges", headers=admin_headers)
+    assert resp.status_code == 200, resp.text
+    pending = resp.json()
+    assert [c["lesson_id"] for c in pending] == [lesson_y["id"]]
+    assert pending[0]["amount"] == 10000.0
+
+
 def test_reversing_a_settled_charge_sweeps_the_refund_into_other_pending_charges(
     client, superadmin_headers, admin_headers, db_session
 ):

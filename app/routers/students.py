@@ -406,6 +406,13 @@ def _settle_pending_charges(db: Session, student: User, deposit_amount) -> list[
         if remaining - pay_amount <= 0:
             settled.append(charge)
 
+    # This session has autoflush disabled (app/db/session.py) - a caller that
+    # queries for this student/lesson's teacher earnings or collected totals
+    # right after calling this (e.g. _reverse_lesson_fee, clawing back and
+    # logging a reversal for a charge this same call may have just partially
+    # settled) must see these new rows, not just whatever was already
+    # committed before this request started.
+    db.flush()
     return settled
 
 
