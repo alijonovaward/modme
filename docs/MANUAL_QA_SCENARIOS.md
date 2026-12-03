@@ -104,6 +104,21 @@ qarzini yopadi
   guruhning HOZIRGI o'qituvchisiga emas.
 - Status: ✅ tasdiqlangan.
 
+### 1.9 — Zanjirli supurish va qisman to'lov aralashuvi (Qiyin holat)
+- Balans 0. Talaba 2 ta darsga qatnashdi (Dars A va Dars B, har biri 100k). `PendingCharge` jami 200k. Dars A ni O'qituvchi A, Dars B ni O'qituvchi B o'tgan.
+- Talaba 50k depozit qildi. Dars A qarzi 50k ga tushadi (FIFO — eng oldin ochilgan Dars A birinchi yopiladi), O'qituvchi A 20k kreditlanadi.
+- Dars A "sababli"ga o'zgartirildi (Reversal).
+- **Haqiqiy natija** (qo'lda sinaldi, 2026-12-03): balans -150k+100k=**-50k** (0 EMAS); Dars A qarzi 0; Dars B qarzi **50k qoldi** (0 EMAS, to'liq yopilmadi); O'qituvchi A: 0 (to'g'ri); O'qituvchi B: **+20k** (40k EMAS).
+- **Izoh — bu bandning yuqoridagi dastlabki tasviri (100k to'liq Dars B'ga supurilishi kerak degan qism) XATO ekan**: `_reverse_lesson_fee` boshqa pending charge'larga faqat `previously_collected` (shu epizod uchun HAQIQATAN yig'ilgan real pul — bu yerda 50k) miqdorini supuradi, to'liq refund summasini (100k) emas. Qolgan 50k — hech qachon real pul bo'lmagan, shunchaki kechirilgan "qarz" qismi — boshqa darsning haqiqiy qarzini yopishga ishlatilmaydi (aks holda markazda yo'q pul bilan haqiqiy qarz "yopilgan" bo'lib ko'rinardi). Bu kod xatosi emas — ledger'ning "faqat real pul boshqa qarzni yopadi" tamoyiliga mos, to'g'ri ishlayapti. Band matni shu sababli pastda to'g'rilandi.
+- Status: ✅ tasdiqlangan — lekin KUTILGAN natija yuqoridagi "Haqiqiy natija"ga moslashtirilishi kerak, dastlabki tasvirdagi "+40k/to'liq yopiladi" kutish noto'g'ri edi.
+
+### 1.10 — O'qituvchi foizi (percentage) o'zgargandan keyingi Reversal
+- O'qituvchi ulushi 40%. Dars o'tildi, talaba balansidan 100k yechildi, O'qituvchi 40k oldi.
+- Admin o'qituvchining profilidan ulushni 50% ga o'zgartirdi.
+- Shundan so'ng, eski dars "sababli"ga o'zgartirildi.
+- Tizim O'qituvchidan yangi 50% (50k) emas, balki aniq o'sha dars uchun **aslida berilgan summa (40k)** ni qaytarib olishi shart. Aks holda o'qituvchi asossiz 10k minusga kirib qoladi.
+- Status: ✅ tasdiqlangan (2026-12-03) — teacher balansi reversal'dan keyin aniq 0 ga tushdi (40k klouback, 50k EMAS), chunki klouback shu epizodga tegishli ASL `TeacherTransaction` qatorlari summasidan olinadi, joriy foizdan qayta hisoblanmaydi.
+
 ---
 
 ## 2. 48-soatlik tahrirlash oynasi / to'lov ushlab turish
@@ -152,6 +167,19 @@ qarzini yopadi
 - Status: ✅ mantiqan tasdiqlangan (kodda tekshirildi — har bir yozuv
   alohida `created_at` bilan saqlanadi va `_enforce_attendance_edit_window`
   faqat shu yozuvga qarab ishlaydi).
+
+### 2.8 — Guruhdan chiqqan (dropped/frozen) talabaga adashib davomat belgilash
+- Talaba balansida 500k puli bor, lekin u guruhdan `dropped` qilingan (yoki `frozen`).
+- Admin/O'qituvchi (48 soat ichida) unga adashib "keldi" belgiladi.
+- Talaba guruhda faol bo'lmagani uchun dars narxi yechilmasligi kerak. Balans 500k qolishi, o'qituvchiga hech narsa yozilmasligi kerak. Tizim avtomatik "no-op" qilishi shart.
+- Status: ✅ tasdiqlangan (2026-12-03, ham `dropped`, ham `frozen` holatda alohida sinaldi) — balans 500k/0k o'zgarishsiz qoldi, `pending-charges` bo'sh, teacher balansi 0 qoldi. `_sync_lesson_charge`dagi `membership_active` tekshiruvi (`group_student.status == active`) to'g'ri ishlayapti.
+- **Nega bu to'g'ri (dars "kecha", o'tmishda bo'lganiga qaramay)**: bu yerda masala dars qaysi kunga tegishli ekani emas — masala shu: admin talabani HOZIR muzlatgan/chiqargan bo'lsa, bu "bu talaba uchun endiliкda YANGI xizmat/tranzaksiya ochilmasin" degan qaror. Dars o'zi qachon bo'lib o'tganining ahamiyati yo'q — agar shu dars uchun hali hech qachon pul yechilmagan bo'lsa (hali "ochiq charge" yo'q), demak buni "keldi" qilib YANGI pul yechish — aynan shu qarorni buzadi. Agar aksincha, dars ALLAQACHON charge qilingan bo'lib, keyin "sababli"ga o'zgartirilsa — bu YANGI tranzaksiya emas, balki ESKI tranzaksiyani QAYTARISH (refund), shuning uchun u har doim (frozen bo'lsa ham) ishlayveradi — bular ikki xil holat, ikkisi uchun qoida ataylab farqlangan.
+
+### 2.9 — Frozen holatda eski (charge qilinmagan) davomatni bir necha marta sababli↔keldi almashtirish
+- Dars "sababli" (excused, hech narsa yechilmagan) deb birinchi marta belgilangan. Shundan keyin talaba guruhda `frozen` qilib qo'yildi. Endi (48 soat ichida) shu YOZUV ustida ketma-ket 4 marta status almashtirildi: keldi→sababli→keldi→sababli.
+- **Kutilgan**: `membership_active=False` bo'lgani uchun "keldi"ga o'tkazilganda ham YANGI charge HECH QACHON ochilmasligi kerak (`_sync_lesson_charge`da `should_charge` har doim `False`, `was_charged` esa hech qachon `True` bo'lmaydi — chunki charge umuman ochilmagan) — demak har bir almashtirish tomonidan to'liq no-op bo'lishi, balans/pending/teacher balansi 4 marta davomida ham bir marta ham o'zgarmasligi kerak.
+- **Haqiqiy natija** (2026-12-03, qolda sinaldi): 4 martalik almashtirish davomida balans har doim 0, pending har doim bo'sh, teacher balansi har doim 0 — `Attendance.status` ko'rinish (present/excused) har safar to'g'ri yangilangan, lekin `transactions`/`lesson_collection_events`/`teacher_transactions` jadvallarida shu lesson+student uchun BIR TA HAM yozuv yaratilmagan (DB orqali `count(*)=0` bilan tasdiqlangan).
+- Status: ✅ tasdiqlangan — frozen holatda statusni istalgancha almashtirish butunlay xavfsiz, hech qanday ledger drift yoki "yashirin" charge yuzaga kelmaydi.
 
 ---
 
