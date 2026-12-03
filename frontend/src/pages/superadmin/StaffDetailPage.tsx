@@ -242,6 +242,7 @@ export function StaffDetailPage() {
     e.preventDefault();
     const amount = Number(payoutAmount);
     if (!amount || amount <= 0) return;
+    setError(null);
     setIsPayoutConfirmOpen(true);
   };
 
@@ -592,8 +593,12 @@ export function StaffDetailPage() {
         confirmLabel="Ha, berish"
         variant="danger"
         isLoading={isSubmitting}
+        error={error}
         onConfirm={confirmPayout}
-        onClose={() => setIsPayoutConfirmOpen(false)}
+        onClose={() => {
+          setError(null);
+          setIsPayoutConfirmOpen(false);
+        }}
       />
 
       {isEditModalOpen && (

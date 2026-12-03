@@ -508,6 +508,7 @@ export function ConfirmModal({
   cancelLabel = "Bekor qilish",
   variant = "danger",
   isLoading = false,
+  error = null,
   onConfirm,
   onClose,
 }: {
@@ -518,6 +519,7 @@ export function ConfirmModal({
   cancelLabel?: string;
   variant?: "danger" | "primary";
   isLoading?: boolean;
+  error?: string | null;
   onConfirm: () => void;
   onClose: () => void;
 }) {
@@ -535,6 +537,11 @@ export function ConfirmModal({
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">{message}</p>
           </div>
         </div>
+        {error && (
+          <div className="mb-3 rounded-xl border border-rose-200/60 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-400">
+            {error}
+          </div>
+        )}
         <div className="mt-5 flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose} disabled={isLoading}>
             {cancelLabel}
