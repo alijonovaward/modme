@@ -105,6 +105,7 @@ describe("StudentDetailPage - balance +/- buttons", () => {
     await user.type(amountInput, "10000");
 
     await user.click(screen.getByRole("button", { name: "Qaytarib berish" }));
+    await user.click(screen.getByRole("button", { name: "Ha, qaytarib berish" }));
 
     expect(withdrawFromStudent).toHaveBeenCalledWith(7, 10000, undefined, expect.any(String));
   });

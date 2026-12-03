@@ -589,7 +589,17 @@ export function StaffDetailPage() {
       <ConfirmModal
         isOpen={isPayoutConfirmOpen}
         title="Pul berishni tasdiqlang"
-        message={`${staffMember.full_name}ga ${Number(payoutAmount || 0).toLocaleString("uz-UZ")} so'm berilsinmi? Summani diqqat bilan tekshiring.`}
+        message={
+          <span className="block space-y-1.5">
+            <span className="block">{staffMember.full_name}ga pul berilsinmi?</span>
+            <span className="block text-2xl font-bold text-slate-900 dark:text-slate-100">
+              {Number(payoutAmount || 0).toLocaleString("uz-UZ")} so'm
+            </span>
+            <span className="block text-xs text-slate-500 dark:text-slate-400">
+              Summani diqqat bilan tekshiring.
+            </span>
+          </span>
+        }
         confirmLabel="Ha, berish"
         variant="danger"
         isLoading={isSubmitting}

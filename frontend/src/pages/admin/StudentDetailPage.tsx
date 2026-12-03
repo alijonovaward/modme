@@ -76,10 +76,12 @@ export function StudentDetailPage() {
   const [depositComment, setDepositComment] = useState("");
   const depositIdempotencyKey = useIdempotencyKey();
   const [isDepositModalOpen, setIsDepositModalOpen] = useState(false);
+  const [isDepositConfirmOpen, setIsDepositConfirmOpen] = useState(false);
   const [withdrawAmount, setWithdrawAmount] = useState("");
   const [withdrawComment, setWithdrawComment] = useState("");
   const withdrawIdempotencyKey = useIdempotencyKey();
   const [isWithdrawModalOpen, setIsWithdrawModalOpen] = useState(false);
+  const [isWithdrawConfirmOpen, setIsWithdrawConfirmOpen] = useState(false);
   const [newPassword, setNewPassword] = useState("");
   const [editFullName, setEditFullName] = useState("");
   const [editPhone, setEditPhone] = useState("");
@@ -113,8 +115,15 @@ export function StudentDetailPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
 
-  const handleDeposit = async (e: FormEvent) => {
+  const requestDeposit = (e: FormEvent) => {
     e.preventDefault();
+    const amount = Number(depositAmount);
+    if (!amount || amount <= 0) return;
+    setError(null);
+    setIsDepositConfirmOpen(true);
+  };
+
+  const confirmDeposit = async () => {
     const amount = Number(depositAmount);
     if (!amount || amount <= 0 || isSubmitting) return;
     setError(null);
@@ -131,6 +140,7 @@ export function StudentDetailPage() {
       setSuccess("Balans to'ldirildi");
       setDepositAmount("");
       setDepositComment("");
+      setIsDepositConfirmOpen(false);
       setIsDepositModalOpen(false);
       await load();
     } catch (err) {
@@ -140,8 +150,15 @@ export function StudentDetailPage() {
     }
   };
 
-  const handleWithdraw = async (e: FormEvent) => {
+  const requestWithdraw = (e: FormEvent) => {
     e.preventDefault();
+    const amount = Number(withdrawAmount);
+    if (!amount || amount <= 0) return;
+    setError(null);
+    setIsWithdrawConfirmOpen(true);
+  };
+
+  const confirmWithdraw = async () => {
     const amount = Number(withdrawAmount);
     if (!amount || amount <= 0 || isSubmitting) return;
     setError(null);
@@ -158,6 +175,7 @@ export function StudentDetailPage() {
       setSuccess("Pul qaytarib berildi");
       setWithdrawAmount("");
       setWithdrawComment("");
+      setIsWithdrawConfirmOpen(false);
       setIsWithdrawModalOpen(false);
       await load();
     } catch (err) {
@@ -557,7 +575,7 @@ export function StudentDetailPage() {
 
       {isDepositModalOpen && (
         <Modal title="Balansni to'ldirish" onClose={() => setIsDepositModalOpen(false)}>
-          <form onSubmit={handleDeposit} className="space-y-4">
+          <form onSubmit={requestDeposit} className="space-y-4">
             <div>
               <Label>Summa</Label>
               <Input
@@ -587,7 +605,7 @@ export function StudentDetailPage() {
               {student.balance.toLocaleString("uz-UZ")} so'm
             </span>
           </p>
-          <form onSubmit={handleWithdraw} className="space-y-4">
+          <form onSubmit={requestWithdraw} className="space-y-4">
             <div>
               <Label>Summa</Label>
               <Input
@@ -667,6 +685,56 @@ export function StudentDetailPage() {
           )}
         </Modal>
       )}
+
+      <ConfirmModal
+        isOpen={isDepositConfirmOpen}
+        title="To'ldirishni tasdiqlang"
+        message={
+          <span className="block space-y-1.5">
+            <span className="block">{student.full_name} balansiga qo'shilsinmi?</span>
+            <span className="block text-2xl font-bold text-slate-900 dark:text-slate-100">
+              {Number(depositAmount || 0).toLocaleString("uz-UZ")} so'm
+            </span>
+            <span className="block text-xs text-slate-500 dark:text-slate-400">
+              Summani diqqat bilan tekshiring.
+            </span>
+          </span>
+        }
+        confirmLabel="Ha, qo'shish"
+        variant="primary"
+        isLoading={isSubmitting}
+        error={error}
+        onConfirm={confirmDeposit}
+        onClose={() => {
+          setError(null);
+          setIsDepositConfirmOpen(false);
+        }}
+      />
+
+      <ConfirmModal
+        isOpen={isWithdrawConfirmOpen}
+        title="Qaytarib berishni tasdiqlang"
+        message={
+          <span className="block space-y-1.5">
+            <span className="block">{student.full_name}ga qaytarib berilsinmi?</span>
+            <span className="block text-2xl font-bold text-slate-900 dark:text-slate-100">
+              {Number(withdrawAmount || 0).toLocaleString("uz-UZ")} so'm
+            </span>
+            <span className="block text-xs text-slate-500 dark:text-slate-400">
+              Summani diqqat bilan tekshiring.
+            </span>
+          </span>
+        }
+        confirmLabel="Ha, qaytarib berish"
+        variant="danger"
+        isLoading={isSubmitting}
+        error={error}
+        onConfirm={confirmWithdraw}
+        onClose={() => {
+          setError(null);
+          setIsWithdrawConfirmOpen(false);
+        }}
+      />
 
       <ConfirmModal
         isOpen={isToggleActiveConfirmOpen}
