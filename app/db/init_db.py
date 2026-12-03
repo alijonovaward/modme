@@ -9,6 +9,7 @@ from app.core.security import hash_password
 REQUIRED_COLUMNS = {
     "pending_charges": {
         "original_amount": "NUMERIC(14, 0)",
+        "episode_id": "INTEGER",
     },
     "transactions": {
         "created_by_id": "INTEGER",
@@ -46,9 +47,6 @@ REQUIRED_COLUMNS = {
         "price": "NUMERIC(14, 0)",
     },
     "lesson_collection_events": {
-        "episode_id": "INTEGER",
-    },
-    "pending_charges": {
         "episode_id": "INTEGER",
     },
 }
@@ -184,6 +182,37 @@ def _ensure_group_student_unique_index() -> None:
         )
 
 
+def _ensure_episode_lookup_indexes() -> None:
+    """Composite (lesson_id, student_id, id) indexes on `transactions` and
+    `lesson_collection_events` - without these, resolving "is this
+    lesson+student pair's latest charge/event still open" in bulk (e.g. the
+    /transactions summary totals) needs a full-table GROUP BY scan instead of
+    an index-only one."""
+    inspector = inspect(engine)
+    for table_name, index_name, columns in (
+        ("transactions", "ix_transactions_lesson_student_id", ["lesson_id", "student_id", "id"]),
+        (
+            "lesson_collection_events",
+            "ix_lesson_collection_events_lesson_student_id",
+            ["lesson_id", "student_id", "id"],
+        ),
+    ):
+        if table_name not in inspector.get_table_names():
+            continue
+        already_exists = any(
+            idx["column_names"] == columns for idx in inspector.get_indexes(table_name)
+        )
+        if already_exists:
+            continue
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    f"CREATE INDEX IF NOT EXISTS {index_name} ON {table_name} "
+                    f"({', '.join(columns)})"
+                )
+            )
+
+
 REQUIRED_INDEXES = {
     "groups": ["subject_id", "teacher_id"],
     "group_students": ["group_id", "student_id"],
@@ -249,6 +278,7 @@ def init_db() -> None:
     _migrate_money_columns_to_numeric()
     _ensure_lesson_unique_index()
     _ensure_group_student_unique_index()
+    _ensure_episode_lookup_indexes()
 
     db = SessionLocal()
     try:
