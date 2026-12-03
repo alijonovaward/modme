@@ -9,7 +9,6 @@ import {
   listSubjects,
   payoutTeacher,
   restoreStaffUser,
-  reverseTeacherTransaction,
   updateStaffStatus,
   updateStaffUser,
   updateUserPassword,
@@ -93,10 +92,6 @@ export function StaffDetailPage() {
   const [isToggleActiveConfirmOpen, setIsToggleActiveConfirmOpen] = useState(false);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const [isRestoreConfirmOpen, setIsRestoreConfirmOpen] = useState(false);
-  const [reverseTarget, setReverseTarget] = useState<TeacherTransaction | null>(null);
-  const [isReversing, setIsReversing] = useState(false);
-  const reverseIdempotencyKey = useIdempotencyKey();
-
   const load = async (filters: FinanceFilters = financeFilters) => {
     setIsLoading(true);
     try {
@@ -269,24 +264,6 @@ export function StaffDetailPage() {
       setError(extractErrorMessage(err));
     } finally {
       setIsSubmitting(false);
-    }
-  };
-
-  const handleReverse = async () => {
-    if (!reverseTarget || isReversing) return;
-    setError(null);
-    setSuccess(null);
-    setIsReversing(true);
-    try {
-      await reverseTeacherTransaction(reverseTarget.id, reverseIdempotencyKey.get());
-      reverseIdempotencyKey.renew();
-      setSuccess("To'lov bekor qilindi, summa balansga qaytarildi");
-      setReverseTarget(null);
-      await load();
-    } catch (err) {
-      setError(extractErrorMessage(err));
-    } finally {
-      setIsReversing(false);
     }
   };
 
@@ -468,7 +445,7 @@ export function StaffDetailPage() {
               </div>
             )}
             <div className="hidden sm:block">
-              <Table headers={["Sana", "Turi", "O'quvchi", "Guruh", "Summa", "Izoh", ""]}>
+              <Table headers={["Sana", "Turi", "O'quvchi", "Guruh", "Summa", "Izoh"]}>
                 {pageItems.map((t) => (
                   <tr key={t.id}>
                     <td className="px-3 py-2 text-slate-600 dark:text-slate-400">
@@ -485,20 +462,6 @@ export function StaffDetailPage() {
                       {t.amount.toLocaleString("uz-UZ")} so'm
                     </td>
                     <td className="px-3 py-2 text-slate-500 dark:text-slate-400">{t.comment ?? "-"}</td>
-                    <td className="px-3 py-2">
-                      {viewer?.role === "superadmin" && t.type === "payout" && (
-                        t.reversed_at ? (
-                          <span className="text-xs text-slate-400 dark:text-slate-500">Bekor qilingan</span>
-                        ) : (
-                          <button
-                            onClick={() => setReverseTarget(t)}
-                            className="text-xs font-semibold text-rose-600 hover:underline dark:text-rose-400"
-                          >
-                            Bekor qilish
-                          </button>
-                        )
-                      )}
-                    </td>
                   </tr>
                 ))}
               </Table>
@@ -514,18 +477,6 @@ export function StaffDetailPage() {
                     <p className="truncate text-xs text-slate-500 dark:text-slate-400">
                       {t.group_name ?? "-"} · {new Date(t.created_at).toLocaleDateString("uz-UZ")}
                     </p>
-                    {viewer?.role === "superadmin" && t.type === "payout" && (
-                      t.reversed_at ? (
-                        <p className="text-xs text-slate-400 dark:text-slate-500">Bekor qilingan</p>
-                      ) : (
-                        <button
-                          onClick={() => setReverseTarget(t)}
-                          className="text-xs font-semibold text-rose-600 hover:underline dark:text-rose-400"
-                        >
-                          Bekor qilish
-                        </button>
-                      )
-                    )}
                   </div>
                   <div className="flex shrink-0 flex-col items-end gap-0.5">
                     <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
@@ -643,21 +594,6 @@ export function StaffDetailPage() {
         isLoading={isSubmitting}
         onConfirm={confirmPayout}
         onClose={() => setIsPayoutConfirmOpen(false)}
-      />
-
-      <ConfirmModal
-        isOpen={reverseTarget !== null}
-        title="To'lovni bekor qilish"
-        message={
-          reverseTarget
-            ? `${Math.abs(reverseTarget.amount).toLocaleString("uz-UZ")} so'mlik to'lov bekor qilinsinmi? Summa balansga qaytariladi.`
-            : ""
-        }
-        confirmLabel="Ha, bekor qilish"
-        variant="danger"
-        isLoading={isReversing}
-        onConfirm={handleReverse}
-        onClose={() => setReverseTarget(null)}
       />
 
       {isEditModalOpen && (
