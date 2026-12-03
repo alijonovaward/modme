@@ -214,7 +214,7 @@ def test_frozen_group_stops_charging_a_lesson_created_before_the_freeze(
     assert _balance(db_session, teacher["id"]) == teacher_balance_before
 
 
-def test_teacher_blocked_after_7_days_but_can_still_correct_within_window(
+def test_teacher_blocked_after_48_hours_but_can_still_correct_within_window(
     client, superadmin_headers, admin_headers, db_session
 ):
     teacher, group, lesson, students, teacher_headers = _setup_lesson_with_attendance(
@@ -235,7 +235,7 @@ def test_teacher_blocked_after_7_days_but_can_still_correct_within_window(
         .first()
     )
 
-    attendance.created_at = datetime.now(timezone.utc) - timedelta(days=6, hours=23)
+    attendance.created_at = datetime.now(timezone.utc) - timedelta(hours=47)
     db_session.commit()
 
     resp = client.put(
@@ -245,7 +245,7 @@ def test_teacher_blocked_after_7_days_but_can_still_correct_within_window(
     )
     assert resp.status_code == 200, resp.text
 
-    attendance.created_at = datetime.now(timezone.utc) - timedelta(days=7, hours=1)
+    attendance.created_at = datetime.now(timezone.utc) - timedelta(hours=49)
     db_session.commit()
 
     resp = client.put(
@@ -260,7 +260,7 @@ def test_teacher_can_mark_attendance_for_an_old_unmarked_lesson(
     client, superadmin_headers, admin_headers, db_session
 ):
     """A lesson that was never marked stays markable no matter how much time has
-    passed since its lesson_date - only the 7-day EDIT window (counted from when
+    passed since its lesson_date - only the 48-hour EDIT window (counted from when
     attendance was first marked) is time-limited, not the initial marking."""
     teacher, group, lesson, students, teacher_headers = _setup_lesson_with_attendance(
         client, superadmin_headers, admin_headers, teacher_phone="+998900500013", student_phones=["+998900500014"]
@@ -494,10 +494,10 @@ def test_freezing_student_after_a_lesson_was_charged_does_not_retroactively_refu
     assert _balance(db_session, teacher["id"]) == 0.0
 
 
-def test_bulk_mark_attendance_is_also_blocked_after_7_days(
+def test_bulk_mark_attendance_is_also_blocked_after_the_edit_window(
     client, superadmin_headers, admin_headers, db_session
 ):
-    """Regression test (audit-reported bug): the 7-day edit window was only
+    """Regression test (audit-reported bug): the edit window was only
     enforced on PUT, so a correction past the window could trivially bypass it by
     going through the bulk POST endpoint instead."""
     teacher, group, lesson, students, teacher_headers = _setup_lesson_with_attendance(

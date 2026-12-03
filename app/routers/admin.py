@@ -419,8 +419,17 @@ def list_audit_logs(
             }
         )
 
+    # A lesson-tied clawback (attendance correction undoing an earlier credit)
+    # also has type=payout, but it's a routine automatic entry, not a deliberate
+    # admin decision - only a real manual payout (lesson_id is None) belongs here,
+    # same distinction stats.py's total_teacher_payouts already makes.
     payouts = (
-        db.query(TeacherTransaction).filter(TeacherTransaction.type == TeacherTransactionType.payout).all()
+        db.query(TeacherTransaction)
+        .filter(
+            TeacherTransaction.type == TeacherTransactionType.payout,
+            TeacherTransaction.lesson_id.is_(None),
+        )
+        .all()
     )
     for t in payouts:
         entries.append(

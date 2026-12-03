@@ -40,19 +40,22 @@ from app.schemas.attendance import (
 )
 from app.schemas.lesson import LessonCreate, LessonListItemOut, LessonListOut, LessonOut
 
-ATTENDANCE_EDIT_WINDOW = timedelta(days=7)
+ATTENDANCE_EDIT_WINDOW = timedelta(hours=48)
 
 
 def _enforce_attendance_edit_window(created_at: Optional[datetime]) -> None:
     """Shared by both the bulk (POST) and single-student (PUT) attendance
-    endpoints, so a correction can't bypass the 7-day window just by going
-    through whichever endpoint doesn't check it."""
+    endpoints, so a correction can't bypass the 48-hour window just by going
+    through whichever endpoint doesn't check it. The same window is also what
+    `_held_teacher_earnings` (app/routers/teachers.py) holds a teacher's
+    lesson earnings against - once a lesson is old enough to no longer be
+    correctable here, its earnings are simultaneously released for payout."""
     if created_at is not None and created_at.tzinfo is None:
         created_at = created_at.replace(tzinfo=timezone.utc)
     if created_at is None or datetime.now(timezone.utc) - created_at > ATTENDANCE_EDIT_WINDOW:
         raise HTTPException(
             status_code=403,
-            detail="Davomat belgilangandan 7 kun o'tdi, endi uni tuzatib bo'lmaydi",
+            detail="Davomat belgilangandan 48 soat o'tdi, endi uni tuzatib bo'lmaydi",
         )
 
 ATTENDANCE_STATUS_LABELS = {
@@ -852,7 +855,7 @@ def mark_attendance(
         )
 
         if existing_att is not None:
-            # Same 7-day correction window as the single-student PUT endpoint -
+            # Same 48-hour correction window as the single-student PUT endpoint -
             # otherwise it's trivially bypassed by resubmitting via this bulk
             # endpoint instead.
             _enforce_attendance_edit_window(existing_att.created_at)

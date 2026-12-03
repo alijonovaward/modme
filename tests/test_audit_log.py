@@ -321,6 +321,12 @@ def test_attendance_correction_refund_does_not_appear_as_a_manual_deposit(
     assert {l["action"] for l in student_entries} == {"student.created", "transaction.deposit"}
     assert sum(1 for l in student_entries if l["action"] == "transaction.deposit") == 1
 
+    # The matching teacher-side clawback also has type=payout, but it's just as
+    # automatic as the student's refund above - it must not show up as if an
+    # admin had manually paid the teacher.
+    staff_entries = [l for l in logs if l["target_id"] == teacher["id"] and l["target_type"] == "staff"]
+    assert {l["action"] for l in staff_entries} == {"staff.created"}
+
 
 def test_updating_a_student_writes_an_audit_log_entry(client, superadmin_headers, admin_headers):
     student = make_student(client, admin_headers, full_name="Old Name", phone="+998900600015")

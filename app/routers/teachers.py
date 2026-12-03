@@ -3,7 +3,7 @@ from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import func
+from sqlalchemy import and_, func
 from sqlalchemy.orm import Session, aliased
 
 from app.core.deps import require_roles
@@ -29,6 +29,7 @@ from app.models.lesson import Lesson, LessonStatus
 from app.models.pending_charge import PendingCharge
 from app.models.teacher_transaction import TeacherTransaction, TeacherTransactionType
 from app.models.user import User, UserRole
+from app.routers.lessons import ATTENDANCE_EDIT_WINDOW
 from app.schemas.stats import TeacherPendingCommissionOut, TeacherStatsOut
 from app.schemas.transaction import (
     TeacherPayoutCreate,
@@ -106,6 +107,33 @@ def _get_payable_staff_member_or_404(db: Session, user_id: int, current_user: Us
             status_code=403, detail="Faqat bosh admin administratorga pul bera oladi"
         )
     return member
+
+
+def _held_teacher_earnings(db: Session, teacher_id: int):
+    """Sum of this teacher's lesson-tied TeacherTransaction amounts (earnings,
+    and their clawbacks - a real manual payout never sets lesson_id, so it's
+    never part of this sum) whose attendance is still inside the 48-hour edit
+    window and so could still be reversed. Held back from payout until that
+    window closes - exactly when the attendance itself becomes locked, see
+    ATTENDANCE_EDIT_WINDOW in app.routers.lessons."""
+    cutoff = datetime.now(timezone.utc) - ATTENDANCE_EDIT_WINDOW
+    held = (
+        db.query(func.sum(TeacherTransaction.amount))
+        .join(
+            Attendance,
+            and_(
+                Attendance.lesson_id == TeacherTransaction.lesson_id,
+                Attendance.student_id == TeacherTransaction.student_id,
+            ),
+        )
+        .filter(
+            TeacherTransaction.teacher_id == teacher_id,
+            TeacherTransaction.lesson_id.isnot(None),
+            Attendance.created_at >= cutoff,
+        )
+        .scalar()
+    )
+    return to_decimal(held)
 
 
 @router.get("/{teacher_id}/finance", response_model=list[TeacherTransactionListItemOut])
@@ -464,10 +492,21 @@ def create_teacher_payout(
             raise HTTPException(status_code=400, detail="Summa musbat bo'lishi kerak")
         amount = round_som(payload.amount)
         # A teacher's payout can never exceed what they've actually accrued from
-        # lessons. An admin has no such accrual (nothing ever credits their balance),
-        # so a salary payout to one is a plain expense and is allowed to go negative.
-        if teacher.role == UserRole.teacher and amount > teacher.balance:
-            raise HTTPException(status_code=400, detail="O'qituvchi balansida yetarli mablag' yo'q")
+        # lessons, minus whatever's still held back inside the 48-hour attendance
+        # edit window (it could still be clawed back by a correction, see
+        # ATTENDANCE_EDIT_WINDOW). An admin has no such accrual (nothing ever
+        # credits their balance), so a salary payout to one is a plain expense
+        # and is allowed to go negative.
+        if teacher.role == UserRole.teacher:
+            available = teacher.balance - _held_teacher_earnings(db, teacher.id)
+            if amount > available:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "O'qituvchi balansida yetarli mablag' yo'q "
+                        "(so'nggi 48 soat ichidagi daromad hali ushlab turilgan)"
+                    ),
+                )
 
         teacher.balance -= amount
         payout = TeacherTransaction(
