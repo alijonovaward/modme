@@ -69,6 +69,39 @@ def current_episode(db: Session, lesson_id: int, student_id: int):
     return None, not legacy_was_reversed
 
 
+def open_episode_pairs_subquery(db: Session):
+    """(lesson_id, student_id) pairs whose latest charge is still standing -
+    the bulk, per-pair equivalent of `current_episode`'s `is_open`, for
+    callers that need this for many pairs at once (e.g. a summary total)
+    instead of one pair at a time.
+
+    A pair is open when its most recent LessonCollectionEvent (by id, across
+    every kind) is not a `reversal` - charge_time and settlement both leave a
+    pair open, exactly like `current_episode` treats them. A pair with NO
+    LessonCollectionEvent at all (a pre-ledger legacy charge nothing has ever
+    touched since) is open too, by omission from this subquery - callers
+    must treat "no match" as open, not closed, the same way `current_episode`
+    defaults a legacy pair with no reversal event to open."""
+    latest_event_sq = (
+        db.query(
+            LessonCollectionEvent.lesson_id.label("lesson_id"),
+            LessonCollectionEvent.student_id.label("student_id"),
+            func.max(LessonCollectionEvent.id).label("latest_event_id"),
+        )
+        .group_by(LessonCollectionEvent.lesson_id, LessonCollectionEvent.student_id)
+        .subquery()
+    )
+    return (
+        db.query(
+            latest_event_sq.c.lesson_id.label("lesson_id"),
+            latest_event_sq.c.student_id.label("student_id"),
+        )
+        .join(LessonCollectionEvent, LessonCollectionEvent.id == latest_event_sq.c.latest_event_id)
+        .filter(LessonCollectionEvent.kind != LessonCollectionEventKind.reversal)
+        .subquery()
+    )
+
+
 def settled_pending_subquery(db: Session):
     """Per (lesson_id, student_id, episode_id): how much of that episode's
     PendingCharge has been settled by a later deposit, and whether it was ever

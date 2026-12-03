@@ -236,6 +236,107 @@ def test_total_pending_does_not_double_count_after_a_recharge(
     assert resp.json()["total_pending"] == 33000.0
 
 
+def test_total_deductions_does_not_double_count_after_a_recharge(
+    client, superadmin_headers, admin_headers, db_session
+):
+    """Same shape as test_total_pending_does_not_double_count_after_a_recharge,
+    but for total_deductions: this pair now has TWO deduction Transactions
+    (the dead original charge and the live recharge) sharing the same
+    (lesson_id, student_id) - summing every deduction row would count the
+    dead one too, even though its matching refund is already excluded from
+    total_deposits. Only the pair's current (latest, still-open) charge may
+    count."""
+    teacher, group, student, lesson, teacher_headers = _setup_lesson(
+        client, superadmin_headers, admin_headers,
+        teacher_phone="+998900700019", student_phone="+998900700020", lesson_price=33000, deposit=0,
+    )
+
+    client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present"}]},
+    )
+    client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "excused"},
+    )
+    client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "unexcused"},
+    )
+
+    resp = client.get(
+        "/api/v1/transactions", headers=admin_headers, params={"student_id": student["id"]}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["total_deductions"] == 33000.0
+
+
+def test_total_deductions_is_zero_after_a_reversal_with_nothing_recharged(
+    client, superadmin_headers, admin_headers, db_session
+):
+    """A charge that's reversed and never recharged again (the student
+    simply didn't attend) must drop out of total_deductions entirely - its
+    one deduction Transaction is fully refunded, and nothing stands in its
+    place."""
+    teacher, group, student, lesson, teacher_headers = _setup_lesson(
+        client, superadmin_headers, admin_headers,
+        teacher_phone="+998900700021", student_phone="+998900700022", lesson_price=33000, deposit=50000,
+    )
+
+    client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present"}]},
+    )
+    resp = client.get(
+        "/api/v1/transactions", headers=admin_headers, params={"student_id": student["id"]}
+    )
+    assert resp.json()["total_deductions"] == 33000.0
+
+    client.put(
+        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
+        headers=teacher_headers,
+        json={"status": "excused"},
+    )
+    resp = client.get(
+        "/api/v1/transactions", headers=admin_headers, params={"student_id": student["id"]}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["total_deductions"] == 0.0
+
+
+def test_total_deductions_still_counts_an_untouched_legacy_charge(
+    client, superadmin_headers, admin_headers, db_session
+):
+    """A pre-episode-tracking legacy charge (no LessonCollectionEvent at all
+    for this pair) that nothing has ever touched since must still count in
+    full - absence of ledger rows must default to "open", not "closed"."""
+    from app.models.lesson_collection_event import LessonCollectionEvent
+
+    teacher, group, student, lesson, teacher_headers = _setup_lesson(
+        client, superadmin_headers, admin_headers,
+        teacher_phone="+998900700023", student_phone="+998900700024", lesson_price=33000, deposit=0,
+    )
+    client.post(
+        f"/api/v1/lessons/{lesson['id']}/attendance",
+        headers=teacher_headers,
+        json={"records": [{"student_id": student["id"], "status": "present"}]},
+    )
+    db_session.query(LessonCollectionEvent).filter(
+        LessonCollectionEvent.lesson_id == lesson["id"], LessonCollectionEvent.student_id == student["id"]
+    ).delete()
+    db_session.commit()
+
+    resp = client.get(
+        "/api/v1/transactions", headers=admin_headers, params={"student_id": student["id"]}
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["total_deductions"] == 33000.0
+
+
 def test_total_pending_does_not_double_count_across_three_episodes(
     client, superadmin_headers, admin_headers, db_session
 ):

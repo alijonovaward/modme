@@ -2,13 +2,14 @@ from datetime import datetime
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import and_, func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session, aliased
 
 from app.core.deps import require_roles
 from app.core.excel import xlsx_response
 from app.core.pending_charges import (
     join_remaining_pending,
+    open_episode_pairs_subquery,
     remaining_pending_expr,
     settled_pending_subquery,
 )
@@ -124,8 +125,58 @@ def list_transactions(
         .scalar()
         or 0.0
     )
+    # A lesson+student pair charged, reversed, and recharged has TWO deduction
+    # rows (the original, dead one and the live recharge) sharing the same
+    # (lesson_id, student_id) - summing every deduction row would double-count
+    # the dead one even though its matching refund is already excluded above.
+    # Only the pair's LATEST deduction counts, and only while that pair is
+    # still open (not reversed with nothing recharged after it) - a manual
+    # withdrawal (lesson_id is None) is never part of a charge/reversal cycle,
+    # so it always counts in full.
+    latest_deduction_sq = (
+        db.query(
+            Transaction.lesson_id.label("lesson_id"),
+            Transaction.student_id.label("student_id"),
+            func.max(Transaction.id).label("latest_deduction_id"),
+        )
+        .filter(Transaction.type == TransactionType.deduction, Transaction.lesson_id.isnot(None))
+        .group_by(Transaction.lesson_id, Transaction.student_id)
+        .subquery()
+    )
+    open_pairs_sq = open_episode_pairs_subquery(db)
     total_deductions = abs(
         query.filter(Transaction.type == TransactionType.deduction)
+        .outerjoin(
+            latest_deduction_sq,
+            and_(
+                latest_deduction_sq.c.lesson_id == Transaction.lesson_id,
+                latest_deduction_sq.c.student_id == Transaction.student_id,
+            ),
+        )
+        .outerjoin(
+            open_pairs_sq,
+            and_(
+                open_pairs_sq.c.lesson_id == Transaction.lesson_id,
+                open_pairs_sq.c.student_id == Transaction.student_id,
+            ),
+        )
+        .filter(
+            or_(
+                Transaction.lesson_id.is_(None),
+                and_(
+                    Transaction.id == latest_deduction_sq.c.latest_deduction_id,
+                    or_(
+                        open_pairs_sq.c.lesson_id.isnot(None),
+                        ~db.query(LessonCollectionEvent.id)
+                        .filter(
+                            LessonCollectionEvent.lesson_id == Transaction.lesson_id,
+                            LessonCollectionEvent.student_id == Transaction.student_id,
+                        )
+                        .exists(),
+                    ),
+                ),
+            )
+        )
         .with_entities(func.sum(Transaction.amount))
         .scalar()
         or 0.0
