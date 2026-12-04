@@ -18,7 +18,6 @@ import { LessonsPage } from "./pages/admin/LessonsPage";
 import { TransactionsPage } from "./pages/admin/TransactionsPage";
 import { MyGroupsPage } from "./pages/teacher/MyGroupsPage";
 import { TeacherGroupDetailPage } from "./pages/teacher/GroupDetailPage";
-import { AttendancePage } from "./pages/teacher/AttendancePage";
 import { FinancePage } from "./pages/teacher/FinancePage";
 import { StudentTransactionsPage } from "./pages/student/TransactionsPage";
 
@@ -134,14 +133,6 @@ function App() {
             element={
               <ProtectedRoute allowedRoles={["teacher"]}>
                 <TeacherGroupDetailPage />
-              </ProtectedRoute>
-            }
-          />
-          <Route
-            path="/teacher/groups/:groupId/lessons/:lessonId"
-            element={
-              <ProtectedRoute allowedRoles={["teacher"]}>
-                <AttendancePage />
               </ProtectedRoute>
             }
           />
