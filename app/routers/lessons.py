@@ -799,6 +799,13 @@ def mark_attendance(
         raise HTTPException(
             status_code=403, detail="Bu dars hali bo'lib o'tmagan, davomatni oldindan belgilab bo'lmaydi"
         )
+    # A frozen/archived group silently drops any new charge (membership_active
+    # requires group.status == active), so touching attendance here would look
+    # like it saved while no money ever moved - block it outright instead.
+    if group.status != GroupStatus.active:
+        raise HTTPException(
+            status_code=403, detail="Guruh faol emas, avval uni faollashtiring"
+        )
 
     teacher_user = lock_user_for_update(db, group.teacher_id)
     teacher_percentage = (
@@ -820,6 +827,13 @@ def mark_attendance(
             raise HTTPException(
                 status_code=404,
                 detail=f"O'quvchi {item.student_id} ushbu guruhda topilmadi",
+            )
+        # Same silent-no-charge trap as a frozen/archived group, scoped to one
+        # student - block touching attendance until the freeze is lifted.
+        if group_student.status == GroupStudentStatus.frozen:
+            raise HTTPException(
+                status_code=403,
+                detail=f"O'quvchi {item.student_id} muzlatilgan, avval muzlatishni bekor qiling",
             )
 
         if item.status != AttendanceStatus.present and item.total_count is not None:
@@ -936,6 +950,10 @@ def update_attendance(
         raise HTTPException(status_code=404, detail="Guruh topilmadi")
     if group.teacher_id != current_user.id:
         raise HTTPException(status_code=403, detail="Bu guruh sizga biriktirilmagan")
+    if group.status != GroupStatus.active:
+        raise HTTPException(
+            status_code=403, detail="Guruh faol emas, avval uni faollashtiring"
+        )
 
     attendance = (
         db.query(Attendance)
@@ -957,6 +975,10 @@ def update_attendance(
         .filter(GroupStudent.group_id == group.id, GroupStudent.student_id == student_id)
         .first()
     )
+    if group_student is not None and group_student.status == GroupStudentStatus.frozen:
+        raise HTTPException(
+            status_code=403, detail="O'quvchi muzlatilgan, avval muzlatishni bekor qiling"
+        )
 
     # Lock the student/teacher rows BEFORE reading the current episode state below, so
     # a second concurrent correction request blocks here (on Postgres) until the first

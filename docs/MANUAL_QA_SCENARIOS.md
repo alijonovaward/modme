@@ -168,18 +168,22 @@ qarzini yopadi
   alohida `created_at` bilan saqlanadi va `_enforce_attendance_edit_window`
   faqat shu yozuvga qarab ishlaydi).
 
-### 2.8 — Guruhdan chiqqan (dropped/frozen) talabaga adashib davomat belgilash
-- Talaba balansida 500k puli bor, lekin u guruhdan `dropped` qilingan (yoki `frozen`).
+### 2.8 — Guruhdan chiqqan (dropped) talabaga adashib davomat belgilash
+- Talaba balansida 500k puli bor, lekin u guruhdan `dropped` qilingan.
 - Admin/O'qituvchi (48 soat ichida) unga adashib "keldi" belgiladi.
-- Talaba guruhda faol bo'lmagani uchun dars narxi yechilmasligi kerak. Balans 500k qolishi, o'qituvchiga hech narsa yozilmasligi kerak. Tizim avtomatik "no-op" qilishi shart.
-- Status: ✅ tasdiqlangan (2026-12-03, ham `dropped`, ham `frozen` holatda alohida sinaldi) — balans 500k/0k o'zgarishsiz qoldi, `pending-charges` bo'sh, teacher balansi 0 qoldi. `_sync_lesson_charge`dagi `membership_active` tekshiruvi (`group_student.status == active`) to'g'ri ishlayapti.
-- **Nega bu to'g'ri (dars "kecha", o'tmishda bo'lganiga qaramay)**: bu yerda masala dars qaysi kunga tegishli ekani emas — masala shu: admin talabani HOZIR muzlatgan/chiqargan bo'lsa, bu "bu talaba uchun endiliкda YANGI xizmat/tranzaksiya ochilmasin" degan qaror. Dars o'zi qachon bo'lib o'tganining ahamiyati yo'q — agar shu dars uchun hali hech qachon pul yechilmagan bo'lsa (hali "ochiq charge" yo'q), demak buni "keldi" qilib YANGI pul yechish — aynan shu qarorni buzadi. Agar aksincha, dars ALLAQACHON charge qilingan bo'lib, keyin "sababli"ga o'zgartirilsa — bu YANGI tranzaksiya emas, balki ESKI tranzaksiyani QAYTARISH (refund), shuning uchun u har doim (frozen bo'lsa ham) ishlayveradi — bular ikki xil holat, ikkisi uchun qoida ataylab farqlangan.
+- Talaba guruhda faol bo'lmagani uchun dars narxi yechilmasligi kerak. Balans 500k qolishi, o'qituvchiga hech narsa yozilmasligi kerak. Tizim avtomatik "no-op" qilishi shart (`dropped` uchun bloklash yo'q — faqat moliyaviy jihatdan no-op).
+- Status: ✅ tasdiqlangan (2026-12-03) — balans 500k o'zgarishsiz qoldi, `pending-charges` bo'sh, teacher balansi 0 qoldi. `_sync_lesson_charge`dagi `membership_active` tekshiruvi (`group_student.status == active`) to'g'ri ishlayapti.
+- **Nega bu to'g'ri**: agar shu dars uchun hali hech qachon pul yechilmagan bo'lsa (hali "ochiq charge" yo'q), demak buni "keldi" qilib YANGI pul yechish xato bo'lar edi — shuning uchun no-op. Agar aksincha, dars ALLAQACHON charge qilingan bo'lib, keyin "sababli"ga o'zgartirilsa — bu ESKI tranzaksiyani QAYTARISH (refund), shuning uchun u har doim ishlayveradi.
 
-### 2.9 — Frozen holatda eski (charge qilinmagan) davomatni bir necha marta sababli↔keldi almashtirish
-- Dars "sababli" (excused, hech narsa yechilmagan) deb birinchi marta belgilangan. Shundan keyin talaba guruhda `frozen` qilib qo'yildi. Endi (48 soat ichida) shu YOZUV ustida ketma-ket 4 marta status almashtirildi: keldi→sababli→keldi→sababli.
-- **Kutilgan**: `membership_active=False` bo'lgani uchun "keldi"ga o'tkazilganda ham YANGI charge HECH QACHON ochilmasligi kerak (`_sync_lesson_charge`da `should_charge` har doim `False`, `was_charged` esa hech qachon `True` bo'lmaydi — chunki charge umuman ochilmagan) — demak har bir almashtirish tomonidan to'liq no-op bo'lishi, balans/pending/teacher balansi 4 marta davomida ham bir marta ham o'zgarmasligi kerak.
-- **Haqiqiy natija** (2026-12-03, qolda sinaldi): 4 martalik almashtirish davomida balans har doim 0, pending har doim bo'sh, teacher balansi har doim 0 — `Attendance.status` ko'rinish (present/excused) har safar to'g'ri yangilangan, lekin `transactions`/`lesson_collection_events`/`teacher_transactions` jadvallarida shu lesson+student uchun BIR TA HAM yozuv yaratilmagan (DB orqali `count(*)=0` bilan tasdiqlangan).
-- Status: ✅ tasdiqlangan — frozen holatda statusni istalgancha almashtirish butunlay xavfsiz, hech qanday ledger drift yoki "yashirin" charge yuzaga kelmaydi.
+### 2.9 — Muzlatilgan (frozen) talaba/guruhga davomat tegishi ENDI TO'LIQ BLOKLANADI (2026-12-04 dan)
+- **Eski xatti-harakat (2026-12-03 gacha)**: `frozen` talabaga/guruhga davomat belgilash "jim" no-op bo'lib o'tar edi (pul yechilmaydi, lekin xato ham chiqmaydi) — xuddi `dropped`dagidek.
+- **Muammo**: bu "jim" xatti-harakat xavfli — agar frozen talaba/guruhga asossiz ravishda "keldi" deb belgilansa-yu hech kim buni payqamasa, bu dars ABADIY bepul bo'lib qolaveradi (aynan Boriboyeva Shahnoza holatidagi kabi haqiqiy pul yo'qotish riski, faqat boshqa sabab bilan).
+- **Yangi qoida (2026-12-04, `app/routers/lessons.py`)**: `frozen` holatida (ham talaba darajasida `group_student.status==frozen`, ham guruh darajasida `group.status!=active`) HECH QANDAY davomat amali (yangi belgilash HAM, tahrirlash HAM, statusidan qat'i nazar) qilib bo'lmaydi — `403` xato qaytariladi ("muzlatilgan, avval muzlatishni bekor qiling" / "Guruh faol emas, avval uni faollashtiring"). Ishlatish uchun: admin vaqtincha `active` qilib ochadi → o'qituvchi tuzatadi (bu paytda reversal ham, yangi charge ham oddiy ishlaydi) → admin yana `frozen`ga qaytaradi.
+- **Sinov natijasi (2026-12-04, jonli backendda tasdiqlandi)**:
+  - Talaba darajasida: frozen talabaga (group_id=2, student_id=8) yangi lessonga POST orqali davomat belgilashga urinish → `403 "O'quvchi 8 muzlatilgan, avval muzlatishni bekor qiling"`.
+  - Guruh darajasida: guruh `frozen` qilinganda, O'SHA GURUHDAGI FAOL talabaga ham (student_id=4, frozen emas) davomat belgilashga urinish → `403 "Guruh faol emas, avval uni faollashtiring"` (ya'ni guruh frozen bo'lsa — ichidagi barcha talabalarga bloklanadi, faqat frozen talabaga emas).
+  - `dropped` uchun bu yangi blok QO'LLANMAYDI — dropped hamon 2.8dagidek "jim no-op" bo'lib qoladi (ataylab, chunki dropped = doimiy chiqarilgan, qayta faollashtirish kutilmaydi).
+- Status: ✅ yangi xususiyat sifatida amalga oshirildi va tasdiqlandi (`pytest` to'liq o'tdi + jonli API sinovi).
 
 ---
 

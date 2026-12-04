@@ -120,6 +120,10 @@ def test_present_to_excused_refunds_student_and_claws_back_teacher(client, super
 
 
 def test_frozen_student_is_never_charged_even_after_edit(client, superadmin_headers, admin_headers, db_session):
+    """Since 2026-12-04, a frozen student's attendance can't be touched at all -
+    new marking is blocked outright (403) instead of silently skipping the
+    charge, so a frozen membership can never end up with a "free" lesson that
+    nobody notices was never charged."""
     teacher, group, lesson, students, teacher_headers = _setup_lesson_with_attendance(
         client, superadmin_headers, admin_headers, teacher_phone="+998900500007", student_phones=["+998900500008"]
     )
@@ -133,21 +137,14 @@ def test_frozen_student_is_never_charged_even_after_edit(client, superadmin_head
     group_student.status = GroupStudentStatus.frozen
     db_session.commit()
 
+    student_balance_before = _balance(db_session, student["id"])
+
     resp = client.post(
         f"/api/v1/lessons/{lesson['id']}/attendance",
         headers=teacher_headers,
         json={"records": [{"student_id": student["id"], "status": "excused"}]},
     )
-    assert resp.status_code == 201, resp.text
-
-    student_balance_before = _balance(db_session, student["id"])
-
-    resp = client.put(
-        f"/api/v1/lessons/{lesson['id']}/attendance/{student['id']}",
-        headers=teacher_headers,
-        json={"status": "present", "correct_count": 5, "total_count": 5},
-    )
-    assert resp.status_code == 200, resp.text
+    assert resp.status_code == 403, resp.text
 
     assert _balance(db_session, student["id"]) == student_balance_before
 
@@ -184,12 +181,13 @@ def test_dropped_student_is_never_charged_even_though_their_old_attendance_row_e
     assert _balance(db_session, teacher["id"]) == teacher_balance_before
 
 
-def test_frozen_group_stops_charging_a_lesson_created_before_the_freeze(
+def test_frozen_group_blocks_attendance_on_a_lesson_created_before_the_freeze(
     client, superadmin_headers, admin_headers, db_session
 ):
-    """Regression test: freezing/archiving a GROUP only blocked new lessons and new
-    enrollments - a lesson created before the freeze could still be charged via
-    mark_attendance/update_attendance, since neither checked Group.status at all."""
+    """Freezing/archiving a GROUP already blocked new lessons and new enrollments.
+    Since 2026-12-04 it also blocks attendance on a lesson created before the
+    freeze outright (403) - previously mark_attendance/update_attendance ignored
+    Group.status entirely and would silently skip the charge instead."""
     teacher, group, lesson, students, teacher_headers = _setup_lesson_with_attendance(
         client, superadmin_headers, admin_headers, teacher_phone="+998900500011", student_phones=["+998900500012"]
     )
@@ -208,7 +206,7 @@ def test_frozen_group_stops_charging_a_lesson_created_before_the_freeze(
         headers=teacher_headers,
         json={"records": [{"student_id": student["id"], "status": "present", "correct_count": 5, "total_count": 5}]},
     )
-    assert resp.status_code == 201, resp.text
+    assert resp.status_code == 403, resp.text
 
     assert _balance(db_session, student["id"]) == student_balance_before
     assert _balance(db_session, teacher["id"]) == teacher_balance_before
