@@ -727,6 +727,27 @@ def add_student_to_group(
         if conflict_msg:
             raise HTTPException(status_code=400, detail=conflict_msg)
 
+    # Revive a prior dropped enrollment instead of inserting a second row for the
+    # same (group, student) pair - a second row leaves no way to tell which one is
+    # "current" wherever GroupStudent is looked up (e.g. attendance charging),
+    # which has caused real missed charges after a drop-then-rejoin.
+    previously_dropped = (
+        db.query(GroupStudent)
+        .filter(
+            GroupStudent.group_id == group.id,
+            GroupStudent.student_id == student.id,
+            GroupStudent.status == GroupStudentStatus.dropped,
+        )
+        .order_by(GroupStudent.id.desc())
+        .first()
+    )
+    if previously_dropped is not None:
+        previously_dropped.status = GroupStudentStatus.active
+        previously_dropped.status_reason = None
+        db.commit()
+        db.refresh(previously_dropped)
+        return previously_dropped
+
     group_student = GroupStudent(group_id=group.id, student_id=student.id)
     db.add(group_student)
     try:
