@@ -92,6 +92,9 @@ export function AttendanceCombinedTable({
 
   const todayStr = useMemo(() => getTodayStr(), []);
   const statsByStudent = useMemo(() => new Map(stats.map((s) => [s.student_id, s])), [stats]);
+  // Only covers active/frozen students - the stats and grid-roster endpoints both
+  // exclude dropped students, so this set is never used to gate cell lookups (grid.cells
+  // itself carries a dropped student's full history regardless of grid.students).
   const activeStudentIds = useMemo(
     () => new Set((grid?.students ?? []).map((s) => s.student_id)),
     [grid],
@@ -172,7 +175,6 @@ export function AttendanceCombinedTable({
               }
 
               const s = row.student;
-              const hasAttendanceData = activeStudentIds.has(s.student_id);
               const tint = ROW_TINT[s.status];
               // Only the group's own teacher can mark/correct attendance - admin and
               // superadmin get a read-only grid (see mark_attendance/update_attendance
@@ -191,14 +193,6 @@ export function AttendanceCombinedTable({
                     {s.student_name}
                   </td>
                   {lessons.map((l) => {
-                    if (!hasAttendanceData) {
-                      return (
-                        <td key={l.id} className={`w-[64px] min-w-[64px] px-3.5 py-2.5 text-center text-slate-300 sm:w-[72px] sm:min-w-[72px] dark:text-slate-700 ${tint.cell}`}>
-                          –
-                        </td>
-                      );
-                    }
-
                     const originalCell = grid?.cells.find(
                       (c) => c.student_id === s.student_id && c.lesson_id === l.id,
                     );
